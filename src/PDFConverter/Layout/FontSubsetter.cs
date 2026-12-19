@@ -4,7 +4,7 @@ namespace PDFConverter.Layout;
 
 internal static class FontSubsetter
 {
-    static readonly string[] KeptTables = ["OS/2", "cmap", "head", "hhea", "hmtx", "maxp", "name"];
+    static readonly string[] KeptTables = ["OS/2", "cmap", "cvt ", "fpgm", "gasp", "hhea", "hmtx", "maxp", "name", "prep"];
 
     public static byte[]? StripUnusedGlyphs(byte[] font, IReadOnlySet<ushort> usedGlyphs, int collectionIndex = 0)
     {
@@ -88,12 +88,18 @@ internal static class FontSubsetter
         BinaryPrimitives.WriteInt16BigEndian(headCopy.AsSpan(50), 1);
         BinaryPrimitives.WriteUInt32BigEndian(headCopy.AsSpan(8), 0);
 
+        // Version 3 keeps the header (italic angle, underline, fixed pitch) and drops the glyph names.
+        var postCopy = new byte[32];
+        if (tables.TryGetValue("post", out var post) && post.Length >= 32)
+            data.Slice(post.Offset, 32).CopyTo(postCopy);
+        BinaryPrimitives.WriteUInt32BigEndian(postCopy, 0x00030000);
+
         var output = new List<(string Tag, byte[] Data)>
         {
             ("glyf", newGlyf.ToArray()),
             ("loca", newLoca),
             ("head", headCopy),
-            ("post", [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ("post", postCopy),
         };
         foreach (var tag in KeptTables)
             if (tables.TryGetValue(tag, out var table))

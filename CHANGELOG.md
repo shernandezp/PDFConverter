@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-19
+
+### Fixed
+- Fonts: an embedded subset listed its `head` table twice, so PDF viewers on iOS rejected the font and drew every character as a dot
+- Fonts: a bold or other non-default instance of a variable font was embedded with the outlines of the default instance; only the default instance is subset now
+- Fonts: subsets dropped the hinting tables (`cvt`, `fpgm`, `prep`, `gasp`) while the glyphs kept their instructions, so a viewer that hints rendered them differently from the original font
+- Fonts: the PDF font descriptor of a subset reported an italic angle and stem width of 0, and a default cap height for fonts that do not state one
+
+### Changed
+- Dependencies updated: SkiaSharp, SkiaSharp.HarfBuzz and SkiaSharp.NativeAssets.Linux.NoDependencies 4.159.0, System.Drawing.Common 11.0.1, Microsoft.NET.Test.Sdk 18.13.0, xunit.v3 4.0.4, xunit.runner.visualstudio 4.0.2
+
 ## [0.2.0] - 2026-10-25
 
 ### Changed
