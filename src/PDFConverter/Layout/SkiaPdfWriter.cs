@@ -54,7 +54,11 @@ internal static class SkiaPdfWriter
         var subsets = new Dictionary<SKTypeface, SKTypeface>();
         foreach (var (typeface, used) in glyphs)
         {
-            var source = faces[typeface].ReadBytes();
+            // Skia derives the font descriptor's StemV and CapHeight from these glyphs when the font does not state them.
+            using (var probe = new SKFont(typeface))
+                used.UnionWith(probe.GetGlyphs("iI!1H"));
+
+            var source = AtDefaultInstance(typeface) ? faces[typeface].ReadBytes() : null;
             var stripped = source is { } font ? FontSubsetter.StripUnusedGlyphs(font.Data, used, font.CollectionIndex) : null;
             var subset = stripped == null ? null : SKTypeface.FromData(SKData.CreateCopy(stripped));
             if (subset == null)
@@ -62,6 +66,13 @@ internal static class SkiaPdfWriter
             subsets[typeface] = subset ?? typeface;
         }
         return subsets;
+    }
+
+    // The font file holds the outlines of the default instance only.
+    internal static bool AtDefaultInstance(SKTypeface typeface)
+    {
+        var axes = typeface.VariationDesignParameters;
+        return typeface.VariationDesignPosition.All(p => axes.Any(a => a.Tag == p.Axis && a.Default == p.Value));
     }
 
     static void Collect(List<DrawOp> ops, Dictionary<SKTypeface, HashSet<ushort>> glyphs, Dictionary<SKTypeface, FontFace> faces)

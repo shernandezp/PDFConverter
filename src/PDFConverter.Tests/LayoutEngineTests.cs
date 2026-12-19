@@ -247,5 +247,18 @@ public class LayoutEngineTests
 
         Assert.InRange(output.Length, 1, 120_000);
         Assert.Equal(["Hello"], PdfProbe.Words(output.ToArray()));
+        Assert.DoesNotMatch(@"/StemV 0(?![\d.])", System.Text.Encoding.Latin1.GetString(output.ToArray()));
+    }
+
+    [Fact]
+    public void Writer_SubsetsOnlyTheDefaultInstanceOfAVariableFont()
+    {
+        using var stream = typeof(FontRegistry).Assembly.GetManifestResourceStream("PDFConverter.Fonts.NotoEmoji-Regular.ttf")!;
+        using var regular = SKTypeface.FromStream(stream);
+        var axis = regular.VariationDesignParameters[0];
+        using var heavy = regular.Clone([new SKFontVariationPositionCoordinate { Axis = axis.Tag, Value = axis.Max }]);
+
+        Assert.True(SkiaPdfWriter.AtDefaultInstance(regular));
+        Assert.False(SkiaPdfWriter.AtDefaultInstance(heavy));
     }
 }

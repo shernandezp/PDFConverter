@@ -45,7 +45,7 @@ Input (file/stream/bytes)
 - **Units**: every OpenXML measurement goes through `Units`, which parses with the invariant culture — OpenXML always writes `.` as the decimal separator regardless of the machine locale.
 - **No logging by default**: `OpenXmlHelpers.ImageLoadLogger` and `FontLoadLogger` are null unless the consumer sets them.
 - **Own layout engine**: Skia only draws, so `Layout/` owns line breaking, justification, tab stops, per-glyph font fallback, table measuring, repeated header rows and pagination. Page backgrounds, hyperlinks on images and floating shapes are ordinary draw ops rather than post-render passes.
-- **Font subsetting**: Skia's PDF backend embeds whole font files, so `FontSubsetter` empties the unused glyphs (keeping glyph ids and the cmap intact) before the typeface is handed to Skia.
+- **Font subsetting**: Skia's PDF backend embeds whole font files, so `FontSubsetter` empties the unused glyphs (keeping glyph ids, the cmap and the hinting tables intact) before the typeface is handed to Skia. `SkiaPdfWriter` also keeps the glyphs for `i I ! 1 H`, which Skia measures to fill the font descriptor.
 - **Shaped glyph runs**: every run is shaped with HarfBuzz once at layout time; the resulting glyph ids and positions are what gets measured, painted (as a positioned text run with clusters, so the PDF keeps a correct ToUnicode map) and subset.
 - **Wrap-around**: a wrapped floating picture registers an exclusion rectangle on its page; paragraphs ask for the free segment line by line and move below the picture when less than half an inch remains.
 - **Excel pictures and overflow**: pictures are anchored to their row and may extend across cells and rows; unwrapped text runs into neighbouring empty cells and is clipped there, as Excel does.
@@ -55,10 +55,10 @@ Input (file/stream/bytes)
 | Package | Version | Purpose |
 |---------|---------|---------|
 | DocumentFormat.OpenXml | 3.5.1 | Parse DOCX/XLSX OpenXML packages |
-| SkiaSharp | 4.153.1 | Text measuring, image decoding and PDF output |
-| SkiaSharp.HarfBuzz | 4.153.1 | Text shaping (kerning, ligatures, complex scripts) |
-| SkiaSharp.NativeAssets.Linux.NoDependencies | 4.153.1 | Linux native Skia build without system library dependencies |
-| System.Drawing.Common | 10.0.13 | Last-resort rasterising of vector-only metafiles (Windows-only, skipped elsewhere) |
+| SkiaSharp | 4.159.0 | Text measuring, image decoding and PDF output |
+| SkiaSharp.HarfBuzz | 4.159.0 | Text shaping (kerning, ligatures, complex scripts) |
+| SkiaSharp.NativeAssets.Linux.NoDependencies | 4.159.0 | Linux native Skia build without system library dependencies |
+| System.Drawing.Common | 11.0.1 | Last-resort rasterising of vector-only metafiles (Windows-only, skipped elsewhere) |
 
 The test project and `PdfInspector` read PDFs back with [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0).
 
@@ -74,14 +74,15 @@ dotnet pack -c Release
 
 `global.json` opts `dotnet test` into Microsoft.Testing.Platform, which xUnit v3 requires on the .NET 10 SDK; the test project can also be run directly with `dotnet run --project src/PDFConverter.Tests`.
 
-The test project contains 248 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
+The test project contains 251 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
 
 ## Known OpenXML and Skia Gotchas
 
 - **Duplicate types that look interchangeable**: `StyleRunProperties`/`StyleParagraphProperties`, `RunPropertiesBaseStyle`/`ParagraphPropertiesBaseStyle` (what `w:docDefaults` parses as) and `ParagraphMarkRunProperties` all carry the same children as `RunProperties`/`ParagraphProperties` but are distinct classes. `GetFirstChild<RunProperties>()` silently returns null and a cast-based clone always fails — copy the children instead (`WordStyleCache.CopyProperties`).
 - **`EnumValue<T>.Value.ToString()` returns garbage** in OpenXml 3.x (e.g. `"LineSpacingRuleValues { }"`). Compare with `==`, or read `.InnerText` when the raw token is needed.
 - **`w:hyperlink` inside DrawingML** parses as `OpenXmlUnknownElement`, not `W.Hyperlink`. Match by `LocalName`/`NamespaceUri`.
-- **Skia PDF does not subset fonts**: every typeface drawn is embedded in full unless `FontSubsetter` strips it first; CFF-based OpenType fonts are embedded whole.
+- **Skia PDF does not subset fonts**: every typeface drawn is embedded in full unless `FontSubsetter` strips it first; CFF-based OpenType fonts are embedded whole. A variable font is stripped only at its default instance, because the font file holds no other outlines; any other instance is left to Skia, which draws it as Type 3 glyphs.
+- **A font table directory must list each tag once**: PDF viewers on iOS reject an embedded font that repeats a table and draw its text as dots, while most other viewers accept it.
 - **Skia honours PNG transparency exactly**: a palette PNG whose border colour is flagged transparent renders without that border, where GDI+ used to paint it.
 - **`SKDocumentPdfMetadata` must start from `Default`**: an object initializer leaves `EncodingQuality` at 0, which re-encodes every picture as JPEG at quality 0.
 - **`SKTypeface.ContainsGlyph` is obsolete**: query glyph coverage through an `SKFont`.
