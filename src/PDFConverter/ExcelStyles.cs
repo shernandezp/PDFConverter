@@ -57,6 +57,26 @@ internal sealed class ExcelStyles
     public static ExcelStyles For(WorkbookPart workbookPart) =>
         Caches.GetValue(workbookPart, part => new ExcelStyles(part));
 
+    static readonly string[] SchemeColorNames =
+        ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+
+    /// <summary>The colour held by a DrawingML element such as a:solidFill or a:lnRef, as RRGGBB.</summary>
+    public string? GetDrawingColor(DocumentFormat.OpenXml.OpenXmlElement container)
+    {
+        if (container.GetFirstChild<DocumentFormat.OpenXml.Drawing.RgbColorModelHex>()?.Val?.Value is { } rgb) return rgb;
+
+        var name = container.GetFirstChild<DocumentFormat.OpenXml.Drawing.SchemeColor>()?.Val?.InnerText switch
+        {
+            "tx1" => "dk1",
+            "bg1" => "lt1",
+            "tx2" => "dk2",
+            "bg2" => "lt2",
+            var other => other,
+        };
+        var index = Array.IndexOf(SchemeColorNames, name);
+        return index >= 0 && index < _themeColors.Count ? _themeColors[index] : null;
+    }
+
     public string? GetNumberFormat(uint? numberFormatId)
     {
         if (numberFormatId is not { } id) return null;

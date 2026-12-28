@@ -8,7 +8,7 @@ A lightweight, free and open-source .NET library that converts **DOCX** and **XL
 ## Features
 
 - **DOCX → PDF** — paragraphs, tables, images, headers/footers, styles, hyperlinks, VML textboxes, emoji
-- **XLSX → PDF** — cell formatting, merged cells, column widths, images (including floating images that overflow rows), connector shape rendering (signature lines)
+- **XLSX → PDF** — cell formatting, merged cells, column widths, images (including floating images that overflow rows), connector shape rendering (signature lines), rectangle shapes
 - Multiple input formats: file path, `Stream`, or `byte[]`
 - Output to file or `byte[]` for in-memory workflows
 - Embedded emoji font (Noto Emoji) for cross-platform rendering
@@ -72,6 +72,7 @@ OpenXmlHelpers.RegisterFontMappings(new Dictionary<string, string>
 | Conditional table formatting (header row, banded rows) | ✅ | — |
 | Inline and floating images | ✅ | ✅ |
 | Connector shapes (signature lines) | ✅ | ✅ |
+| Rectangle shapes (outline and solid fill) | — | ✅ |
 | Image cropping (srcRect) | ✅ | — |
 | Headers and footers | ✅ | — |
 | Hyperlinks | ✅ | — |
