@@ -47,6 +47,7 @@ internal static class ExcelTableRenderer
         public required List<MergeRange> Merges { get; init; }
         public required HashSet<(int Row, int Column)> CoveredByMerge { get; init; }
         public required Dictionary<int, List<Connector>> Connectors { get; init; }
+        public required Dictionary<int, List<RectangleSlice>> Rectangles { get; init; }
         public double ScaleFactor { get; private set; } = 1.0;
         public required List<ExcelHelpers.ExcelImageInfo> Images { get; init; }
         public required ExcelStyles Styles { get; init; }
@@ -134,6 +135,15 @@ internal static class ExcelTableRenderer
 
             var connectorLines = ExcelHelpers.GetConnectorLines(wsPart);
 
+            var rectangleShapes = ExcelHelpers.GetRectangles(wsPart, styles);
+            foreach (var shape in rectangleShapes)
+            {
+                minRow = Math.Min(minRow, shape.FromRow);
+                maxRow = Math.Max(maxRow, LastRow(shape));
+                minColumn = Math.Min(minColumn, shape.FromCol);
+                maxColumn = Math.Max(maxColumn, shape.ToColumnOffsetPoints > 0 ? shape.ToCol : shape.ToCol - 1);
+            }
+
             var images = ExcelHelpers.GetImagesWithPositionFromWorksheet(wsPart);
             foreach (var image in images)
             {
@@ -184,6 +194,24 @@ internal static class ExcelTableRenderer
                     line.RowOffsetPoints));
             }
 
+            var rectangles = new Dictionary<int, List<RectangleSlice>>();
+            foreach (var shape in rectangleShapes)
+            {
+                var origin = SheetOffset(sheetColumnWidths, minColumn);
+                var start = SheetOffset(sheetColumnWidths, shape.FromCol) + shape.FromColumnOffsetPoints - origin;
+                var end = SheetOffset(sheetColumnWidths, shape.ToCol) + shape.ToColumnOffsetPoints - origin;
+                var lastRow = LastRow(shape);
+                for (var sheetRow = shape.FromRow; sheetRow <= lastRow; sheetRow++)
+                {
+                    var row = sheetRow - minRow;
+                    if (!rectangles.TryGetValue(row, out var list)) rectangles[row] = list = [];
+                    double? top = sheetRow == shape.FromRow ? shape.FromRowOffsetPoints : null;
+                    double? bottom = sheetRow < lastRow ? null
+                        : shape.ToRowOffsetPoints > 0 ? shape.ToRowOffsetPoints : double.MaxValue;
+                    list.Add(new RectangleSlice(start, end, top, bottom, shape));
+                }
+            }
+
             var grid = new SheetGrid
             {
                 MinRow = minRow,
@@ -200,6 +228,7 @@ internal static class ExcelTableRenderer
                 Merges = [],
                 CoveredByMerge = [],
                 Connectors = connectors,
+                Rectangles = rectangles,
                 Images = images,
                 Styles = styles,
             };
@@ -207,6 +236,10 @@ internal static class ExcelTableRenderer
             grid.IndexMerges(mergeRanges);
             return grid;
         }
+
+        // An end marker with no offset sits on the top edge of its row, so the shape stops in the row before.
+        static int LastRow(ExcelHelpers.RectangleInfo shape) =>
+            shape.ToRowOffsetPoints > 0 ? shape.ToRow : Math.Max(shape.ToRow - 1, shape.FromRow);
 
         void IndexMerges(List<(int startRow, int startCol, int endRow, int endCol)> ranges)
         {
@@ -250,7 +283,8 @@ internal static class ExcelTableRenderer
             for (var row = 0; row < RowCount; row++)
             {
                 if (RowHeights[row] != null) continue;
-                if (mergedRows.Contains(row) || Connectors.ContainsKey(row) || placement.OccupiesRow(row)) continue;
+                if (mergedRows.Contains(row) || Connectors.ContainsKey(row) || Rectangles.ContainsKey(row)
+                    || placement.OccupiesRow(row)) continue;
 
                 var hasData = false;
                 for (var column = 0; column < ColumnCount && !hasData; column++)
@@ -264,6 +298,9 @@ internal static class ExcelTableRenderer
     readonly record struct MergeRange(int StartRow, int StartColumn, int EndRow, int EndColumn);
 
     readonly record struct Connector(int Row, double StartPoints, double EndPoints, double OffsetPoints);
+
+    readonly record struct RectangleSlice(double StartPoints, double EndPoints, double? Top, double? Bottom,
+        ExcelHelpers.RectangleInfo Shape);
 
     sealed class ImagePlacement
     {
@@ -293,6 +330,14 @@ internal static class ExcelTableRenderer
                 if (!placement.ByRow.TryGetValue(row, out var list)) placement.ByRow[row] = list = [];
                 list.Add((info, image));
                 placement._occupiedRows.Add(row);
+
+                // A picture saved with only its start cell still covers the rows its height reaches.
+                var uncovered = info.FromRowOffsetPoints + Units.EmuToPoints(info.HeightEmu ?? 0);
+                for (var covered = row; covered < sheet.RowCount && uncovered > 0; covered++)
+                {
+                    placement._occupiedRows.Add(covered);
+                    uncovered -= sheet.OriginalRowHeights[covered];
+                }
 
                 for (var spanned = info.FromRow ?? 0; spanned <= (info.ToRow ?? 0); spanned++)
                 {
@@ -359,6 +404,23 @@ internal static class ExcelTableRenderer
         }
 
         AddRowImages(sheet, placement, row, rowIndex);
+
+        if (sheet.Rectangles.TryGetValue(rowIndex, out var rectangles))
+            foreach (var slice in rectangles)
+                AddRectangleSlice(sheet, row, slice);
+    }
+
+    static void AddRectangleSlice(SheetGrid sheet, TableRow row, RectangleSlice slice)
+    {
+        var start = Math.Max(slice.StartPoints * sheet.ScaleFactor, 0);
+        var end = Math.Min(slice.EndPoints * sheet.ScaleFactor, sheet.TableWidth);
+        if (end <= start) return;
+
+        SKColor? fill = ColorUtils.TryParse(slice.Shape.FillColor, out var fillColor) ? fillColor : null;
+        BorderEdge? outline = ColorUtils.TryParse(slice.Shape.LineColor, out var lineColor)
+            ? new BorderEdge(slice.Shape.LineWidthPoints, lineColor)
+            : null;
+        row.Boxes.Add(new RowBox(start, end, slice.Top, slice.Bottom, fill, outline));
     }
 
     static void AddConnectorLine(SheetGrid sheet, TableRow row, Connector connector, int rowIndex)

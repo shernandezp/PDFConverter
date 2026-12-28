@@ -157,6 +157,7 @@ internal sealed class TableRow(int columnCount)
     public bool IsHeader { get; set; }
     public List<RowLine> Lines { get; } = [];
     public List<RowImage> Images { get; } = [];
+    public List<RowBox> Boxes { get; } = [];
 
     public TableCell Cell(int column) => Cells[column] ??= new TableCell();
 }
@@ -164,6 +165,9 @@ internal sealed class TableRow(int columnCount)
 internal readonly record struct RowLine(double StartX, double EndX, double OffsetY, SKColor Color, double Width);
 
 internal sealed record RowImage(ImageSource Image, double OffsetX, double OffsetY, double Width, double Height);
+
+/// <summary>The part of a rectangle that crosses one row. A null edge offset means the rectangle continues past that side of the row.</summary>
+internal sealed record RowBox(double StartX, double EndX, double? Top, double? Bottom, SKColor? Fill, BorderEdge? Outline);
 
 internal sealed class TableCell
 {

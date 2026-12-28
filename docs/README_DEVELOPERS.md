@@ -74,7 +74,7 @@ dotnet pack -c Release
 
 `global.json` opts `dotnet test` into Microsoft.Testing.Platform, which xUnit v3 requires on the .NET 10 SDK; the test project can also be run directly with `dotnet run --project src/PDFConverter.Tests`.
 
-The test project contains 251 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
+The test project contains 254 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
 
 ## Known OpenXML and Skia Gotchas
 

@@ -1,4 +1,5 @@
 using DocumentFormat.OpenXml.Packaging;
+using A = DocumentFormat.OpenXml.Drawing;
 using S = DocumentFormat.OpenXml.Spreadsheet;
 using Xdr = DocumentFormat.OpenXml.Drawing.Spreadsheet;
 
@@ -43,6 +44,52 @@ internal static class ExcelHelpers
                 Units.EmuToPoints(from.RowOffset)));
         }
         return results;
+    }
+
+    public record RectangleInfo(int FromRow, int FromCol, double FromColumnOffsetPoints, double FromRowOffsetPoints,
+        int ToRow, int ToCol, double ToColumnOffsetPoints, double ToRowOffsetPoints,
+        string? FillColor, string? LineColor, double LineWidthPoints);
+
+    const long DefaultOutlineWidthEmu = 9525;
+
+    public static List<RectangleInfo> GetRectangles(WorksheetPart wsPart, ExcelStyles styles)
+    {
+        var results = new List<RectangleInfo>();
+        var drawing = wsPart?.DrawingsPart?.WorksheetDrawing;
+        if (drawing == null) return results;
+
+        foreach (var anchor in drawing.Elements<Xdr.TwoCellAnchor>())
+        {
+            var shape = anchor.GetFirstChild<Xdr.Shape>();
+            var properties = shape?.ShapeProperties;
+            if (properties?.GetFirstChild<A.PresetGeometry>()?.Preset?.Value != A.ShapeTypeValues.Rectangle) continue;
+
+            var from = ReadMarker(anchor.FromMarker);
+            var to = ReadMarker(anchor.ToMarker);
+            if (from.Row is not { } fromRow || from.Column is not { } fromColumn
+                || to.Row is not { } toRow || to.Column is not { } toColumn) continue;
+
+            var outline = properties.GetFirstChild<A.Outline>();
+            var style = shape!.ShapeStyle;
+            var fillColor = SolidColor(properties, style?.FillReference, styles);
+            var lineColor = SolidColor(outline, style?.LineReference, styles);
+            if (fillColor == null && lineColor == null) continue;
+
+            results.Add(new RectangleInfo(fromRow, fromColumn, Units.EmuToPoints(from.Offset), Units.EmuToPoints(from.RowOffset),
+                toRow, toColumn, Units.EmuToPoints(to.Offset), Units.EmuToPoints(to.RowOffset),
+                fillColor, lineColor, Units.EmuToPoints(outline?.Width?.Value ?? DefaultOutlineWidthEmu)));
+        }
+        return results;
+    }
+
+    // An explicit fill wins; without one the shape style supplies the colour, and index 0 there means none.
+    static string? SolidColor(DocumentFormat.OpenXml.OpenXmlElement? properties, A.StyleMatrixReferenceType? reference,
+        ExcelStyles styles)
+    {
+        if (properties?.GetFirstChild<A.SolidFill>() is { } solid) return styles.GetDrawingColor(solid);
+        if (properties?.ChildElements.Any(child => child is A.NoFill or A.GradientFill or A.PatternFill or A.BlipFill) == true)
+            return null;
+        return reference?.Index?.Value > 0 ? styles.GetDrawingColor(reference) : null;
     }
 
     public static List<ExcelImageInfo> GetImagesWithPositionFromWorksheet(WorksheetPart wsPart)

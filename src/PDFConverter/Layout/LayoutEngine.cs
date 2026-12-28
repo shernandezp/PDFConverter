@@ -497,6 +497,20 @@ internal sealed class LayoutEngine(FontRegistry fonts) : IDisposable
 
         foreach (var image in row.Images)
             ops.Add(new ImageOp(image.Image, x0 + image.OffsetX, y + image.OffsetY, image.Width, image.Height));
+
+        foreach (var box in row.Boxes)
+        {
+            var top = y + Math.Min(box.Top ?? 0, rowHeight);
+            var bottom = y + Math.Min(box.Bottom ?? rowHeight, rowHeight);
+            var left = x0 + box.StartX;
+            var right = x0 + box.EndX;
+
+            if (box.Fill is { } fill) ops.Add(new FillRectOp(left, top, right - left, bottom - top, fill));
+            if (box.Top != null) Edge(box.Outline, left, top, right, top, ops);
+            if (box.Bottom != null) Edge(box.Outline, left, bottom, right, bottom, ops);
+            Edge(box.Outline, left, top, left, bottom, ops);
+            Edge(box.Outline, right, top, right, bottom, ops);
+        }
     }
 
     static void DrawBorders(Borders? cell, Borders defaults, double x, double y, double width, double height, List<DrawOp> ops)

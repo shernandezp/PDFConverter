@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- XLSX: rectangle shapes are drawn with their outline and solid fill; the colour comes from the shape, or from its style and the workbook theme
+
+### Fixed
+- XLSX: a picture saved with only its start cell was drawn over the rows below it, because the empty rows it covers were collapsed
+
 ## [0.3.0] - 2026-12-19
 
 ### Fixed
