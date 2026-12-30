@@ -8,17 +8,6 @@ namespace PDFConverter.Tests;
 
 public class WordFeatureTests
 {
-    static byte[] BuildDocument(params OpenXmlElement[] bodyChildren)
-    {
-        using var stream = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
-        {
-            var main = document.AddMainDocumentPart();
-            main.Document = new W.Document(new W.Body(bodyChildren));
-        }
-        return stream.ToArray();
-    }
-
     static W.Paragraph ParagraphOf(string text, W.RunProperties? runProperties = null, W.ParagraphProperties? paragraphProperties = null)
     {
         var run = new W.Run(new W.Text(text) { Space = SpaceProcessingModeValues.Preserve });
@@ -58,28 +47,9 @@ public class WordFeatureTests
     }
 
     [Fact]
-    public void GetParagraphFormatting_ReadsBordersAndKeepFlags()
-    {
-        var pPr = new W.ParagraphProperties(
-            new W.KeepNext(),
-            new W.KeepLines(),
-            new W.WidowControl { Val = false },
-            new W.ParagraphBorders(new W.BottomBorder { Val = W.BorderValues.Dashed, Size = 8 }));
-
-        var format = WordHelpers.GetParagraphFormatting(pPr);
-
-        Assert.True(format.KeepNext);
-        Assert.True(format.KeepLines);
-        Assert.False(format.WidowControl);
-        Assert.NotNull(format.Borders);
-        Assert.Equal(1, format.Borders.BottomWidth);
-        Assert.Equal("dashed", format.Borders.BottomStyle);
-    }
-
-    [Fact]
     public void HiddenRuns_AreNotRendered()
     {
-        var docx = BuildDocument(
+        var docx = TestDocx.Create(
             ParagraphOf("Visible"),
             ParagraphOf("Invisible", new W.RunProperties(new W.Vanish())));
 
@@ -95,7 +65,7 @@ public class WordFeatureTests
             new W.PageSize { Width = 16838, Height = 11906, Orient = W.PageOrientationValues.Landscape });
         var portrait = new W.SectionProperties(new W.PageSize { Width = 11906, Height = 16838 });
 
-        var docx = BuildDocument(
+        var docx = TestDocx.Create(
             ParagraphOf("wide", paragraphProperties: new W.ParagraphProperties(landscape)),
             ParagraphOf("tall"),
             portrait);
@@ -112,22 +82,13 @@ public class WordFeatureTests
     [Fact]
     public void SectionBreaks_InheritHeadersFromThePreviousSection()
     {
-        using var stream = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
-        {
-            var main = document.AddMainDocumentPart();
-            var header = main.AddNewPart<HeaderPart>("rIdHeader");
-            header.Header = new W.Header(ParagraphOf("Inherited header"));
+        var first = new W.SectionProperties(new W.HeaderReference { Id = "rIdHeader", Type = W.HeaderFooterValues.Default });
 
-            var first = new W.SectionProperties(new W.HeaderReference { Id = "rIdHeader", Type = W.HeaderFooterValues.Default });
-            var last = new W.SectionProperties();
-            main.Document = new W.Document(new W.Body(
-                ParagraphOf("one", paragraphProperties: new W.ParagraphProperties(first)),
-                ParagraphOf("two"),
-                last));
-        }
-
-        var pdf = Converters.DocxToPdfBytes(stream.ToArray());
+        var pdf = Converters.DocxToPdfBytes(TestDocx.Create(
+            main => main.AddNewPart<HeaderPart>("rIdHeader").Header = new W.Header(ParagraphOf("Inherited header")),
+            ParagraphOf("one", paragraphProperties: new W.ParagraphProperties(first)),
+            ParagraphOf("two"),
+            new W.SectionProperties()));
 
         var texts = PdfProbe.Texts(pdf);
         Assert.Equal(2, PdfProbe.PageCount(pdf));
@@ -137,16 +98,13 @@ public class WordFeatureTests
     [Fact]
     public void Metadata_IsCopiedFromTheDocumentProperties()
     {
-        using var stream = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
-        {
-            var main = document.AddMainDocumentPart();
-            main.Document = new W.Document(new W.Body(ParagraphOf("text")));
-            document.PackageProperties.Title = "The title";
-            document.PackageProperties.Creator = "The author";
-        }
-
-        var pdf = Converters.DocxToPdfBytes(stream.ToArray());
+        var pdf = Converters.DocxToPdfBytes(TestDocx.Create(
+            main =>
+            {
+                main.OpenXmlPackage.PackageProperties.Title = "The title";
+                main.OpenXmlPackage.PackageProperties.Creator = "The author";
+            },
+            ParagraphOf("text")));
 
         using var reader = UglyToad.PdfPig.PdfDocument.Open(pdf);
         Assert.Equal("The title", reader.Information.Title);

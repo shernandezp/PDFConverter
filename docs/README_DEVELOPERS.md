@@ -16,11 +16,12 @@ Inside `src/PDFConverter/`, files group as follows:
 
 | Group | Files | Role |
 |-------|-------|------|
-| Public API | `Converters`, `DocxConverter`, `XlsxConverter`, `OpenXmlHelpers` | Entry points, font registration, diagnostic hooks |
-| Word rendering | `WordDocumentBuilder`, `WordContentRenderer`, `WordTableRenderer`, `VmlTextBoxRenderer`, `WordRenderContext` | DOCX -> layout model: page setup, runs, tables, VML shapes, per-conversion state |
-| Word parsing | `WordHelpers`, `WordStyleCache`, `WordNumbering`, `WordImage` | Styles and formatting, cached style/theme/numbering lookups, list labels, picture and line extraction |
-| Excel | `ExcelTableRenderer`, `ExcelStyles`, `ExcelNumberFormat`, `ExcelHelpers` | Sheet grid and merges, cached cell formats, format codes, images and column widths |
-| Shared | `Units`, `LayoutDefaults`, `ColorUtils`, `ParagraphFormat`, `RunFormat`, `BorderInfo` | Conversions and invariant parsing, fallback measurements, colours, formatting records |
+| Public API | `Converters`, `DocxConverter`, `XlsxConverter`, `ConversionOptions`, `OpenXmlHelpers` | Entry points, per-conversion options and warnings, font registration, diagnostic hooks |
+| Word rendering | `WordDocumentBuilder`, `WordBlockRenderer`, `WordContentRenderer`, `WordTableRenderer`, `VmlTextBoxRenderer`, `WordRenderContext` | DOCX -> layout model: sections and page setup, one block walker for body, cells, headers, footers and text boxes, runs, tables, VML shapes, per-conversion state |
+| Word parsing | `WordHelpers`, `WordStyleCache`, `WordNumbering`, `WordImage`, `WordBorders` | Styles and formatting, cached style/theme/numbering lookups, list labels, picture and line extraction, paragraph and table borders |
+| Excel | `ExcelTableRenderer`, `ExcelSheetGrid`, `ExcelPrintSetup`, `ExcelHeaderFooter`, `ExcelConditionalFormats`, `ExcelStyles`, `ExcelFontMetrics`, `ExcelShapeOutlines`, `ExcelNumberFormat`, `ExcelHelpers` | Sheet grid and merges, print settings, header and footer codes, conditional formats, cached cell formats, format codes, images, shapes and column widths |
+| Charts | `ChartRenderer`, `ThemeColors` | Column, bar, line, area, scatter and pie charts as a drawing, for both formats |
+| Shared | `Units`, `LayoutDefaults`, `ColorUtils`, `ParagraphFormat`, `RunFormat`, `BorderInfo`, `BorderPatterns`, `OpenXmlElementExtensions` | Conversions and invariant parsing, fallback measurements, colours, formatting records |
 | Layout (`Layout/`) | `Model`, `TextLayout`, `LayoutEngine`, `DisplayList`, `SkiaPdfWriter`, `FontRegistry`, `FontSubsetter`, `ImageSource`, `TiffDecoder`, `MetafileImages` | Backend-neutral document model, shaping, line breaking and bidi reordering, pagination, tables and wrap-around, draw ops, Skia PDF painting, font resolution and fallback, glyph stripping, image decoding |
 | Output | `ConverterExtensions`, `FontUtils`, `Fonts/` | Image format detection and GDI+ re-encoding, font name parsing, embedded Noto Emoji |
 
@@ -48,7 +49,8 @@ Input (file/stream/bytes)
 - **Font subsetting**: Skia's PDF backend embeds whole font files, so `FontSubsetter` empties the unused glyphs (keeping glyph ids, the cmap and the hinting tables intact) before the typeface is handed to Skia. `SkiaPdfWriter` also keeps the glyphs for `i I ! 1 H`, which Skia measures to fill the font descriptor.
 - **Shaped glyph runs**: every run is shaped with HarfBuzz once at layout time; the resulting glyph ids and positions are what gets measured, painted (as a positioned text run with clusters, so the PDF keeps a correct ToUnicode map) and subset.
 - **Wrap-around**: a wrapped floating picture registers an exclusion rectangle on its page; paragraphs ask for the free segment line by line and move below the picture when less than half an inch remains.
-- **Excel pictures and overflow**: pictures are anchored to their row and may extend across cells and rows; unwrapped text runs into neighbouring empty cells and is clipped there, as Excel does.
+- **Excel drawings and overflow**: pictures, shapes and charts float over the cells from the row they start in; each page draws the part that falls on its rows, so they continue across page breaks and column pages. Unwrapped text runs into neighbouring empty cells and is clipped there, as Excel does.
+- **Excel print measurements**: Excel lays a sheet out in units of its default font as the print device measures it, so `ExcelFontMetrics` measures that font on a 600 dpi grid. A column is its stored digit count times the printed digit width; rows scale by the printed default row over the default row the file states; cell text sits a quarter digit plus half a thin border from the cell edge; each line is the font's Windows ascent and descent plus 0.96 pt, and text on the bottom edge shares the baseline of the deepest font in its row. A font that is not available is measured as Calibri.
 
 ## Dependencies
 
@@ -74,7 +76,7 @@ dotnet pack -c Release
 
 `global.json` opts `dotnet test` into Microsoft.Testing.Platform, which xUnit v3 requires on the .NET 10 SDK; the test project can also be run directly with `dotnet run --project src/PDFConverter.Tests`.
 
-The test project contains 254 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
+The test project contains 492 tests: unit tests over individual methods, and integration tests that convert in-memory OpenXML documents and assert on the rendered PDF (page counts, text, images, borders). All test documents are constructed programmatically — no external or confidential files are needed.
 
 ## Known OpenXML and Skia Gotchas
 

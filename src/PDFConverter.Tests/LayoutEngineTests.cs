@@ -1,29 +1,16 @@
 using PDFConverter.Layout;
 using SkiaSharp;
 using Xunit;
+using static PDFConverter.Tests.TestLayout;
 
 namespace PDFConverter.Tests;
 
 public class LayoutEngineTests
 {
-    static readonly TextStyle Style = new("Arial", 10);
-
     static LayoutEngineTests() => OpenXmlHelpers.EnsureFontResolverInitialized();
 
-    static TextMeasurer Measurer() => new(FontRegistry.Current);
-
-    static Paragraph ParagraphOf(string text, ParagraphAlignment alignment = ParagraphAlignment.Left)
-    {
-        var paragraph = new Paragraph { Alignment = alignment, DefaultStyle = Style };
-        paragraph.Add(new TextRun(text, Style));
-        return paragraph;
-    }
-
-    static IEnumerable<DrawOp> Flatten(IEnumerable<DrawOp> ops) =>
-        ops.SelectMany(op => op is ClipOp clip ? Flatten(clip.Children) : [op]);
-
     static string TextOf(IEnumerable<DrawOp> ops) =>
-        string.Join(" ", Flatten(ops).OfType<TextOp>().Select(op => op.Text));
+        string.Join(" ", Flatten(ops).OfType<TextOp>().Select(op => op.Text).Where(text => !string.IsNullOrWhiteSpace(text)));
 
     [Fact]
     public void Layout_LongText_WrapsWithinTheAvailableWidth()
@@ -31,8 +18,8 @@ public class LayoutEngineTests
         var text = string.Join(" ", Enumerable.Repeat("lorem ipsum dolor", 20));
         var layout = TextLayout.Layout(ParagraphOf(text), 200, Measurer(), _ => string.Empty);
 
-        Assert.True(layout.Lines.Count > 3);
-        Assert.All(layout.Lines, line => Assert.True(line.Width <= 200.01, $"line width {line.Width}"));
+        Assert.True(layout.Count > 3);
+        Assert.All(layout, line => Assert.True(line.Width <= 200.01, $"line width {line.Width}"));
     }
 
     [Fact]
@@ -41,21 +28,21 @@ public class LayoutEngineTests
         var word = new string('x', 80);
         var layout = TextLayout.Layout(ParagraphOf(word), 100, Measurer(), _ => string.Empty);
 
-        Assert.True(layout.Lines.Count > 1);
-        Assert.Equal(word, string.Concat(layout.Lines.SelectMany(l => l.Items).Select(i => i.Text)));
-        Assert.All(layout.Lines, line => Assert.True(line.Width <= 100.01));
+        Assert.True(layout.Count > 1);
+        Assert.Equal(word, string.Concat(layout.SelectMany(l => l.Items).Select(i => i.Text)));
+        Assert.All(layout, line => Assert.True(line.Width <= 100.01));
     }
 
     [Fact]
     public void Layout_Justified_StretchesAllButTheLastLine()
     {
         var text = string.Join(" ", Enumerable.Repeat("word", 60));
-        var layout = TextLayout.Layout(ParagraphOf(text, ParagraphAlignment.Justify), 150, Measurer(), _ => string.Empty);
+        var layout = TextLayout.Layout(ParagraphOf(text, alignment: ParagraphAlignment.Justify), 150, Measurer(), _ => string.Empty);
 
-        Assert.True(layout.Lines.Count > 2);
-        foreach (var line in layout.Lines.Take(layout.Lines.Count - 1))
+        Assert.True(layout.Count > 2);
+        foreach (var line in layout.Take(layout.Count - 1))
             Assert.Equal(150, line.Width, 0.01);
-        Assert.True(layout.Lines[^1].Width < 150);
+        Assert.True(layout[^1].Width < 150);
     }
 
     [Fact]
@@ -64,7 +51,7 @@ public class LayoutEngineTests
         var paragraph = new Paragraph { DefaultStyle = Style, TabStops = [new TabStop(100)] };
         paragraph.Add(new TextRun("a", Style)).Add(new TabInline()).Add(new TextRun("b", Style));
 
-        var line = Assert.Single(TextLayout.Layout(paragraph, 300, Measurer(), _ => string.Empty).Lines);
+        var line = Assert.Single(TextLayout.Layout(paragraph, 300, Measurer(), _ => string.Empty));
         var b = line.Items.Last(i => i.Kind == ItemKind.Text);
         Assert.Equal(100, b.X, 0.01);
     }
@@ -74,9 +61,9 @@ public class LayoutEngineTests
     {
         var layout = TextLayout.Layout(ParagraphOf("   indented"), 300, Measurer(), _ => string.Empty);
 
-        var first = layout.Lines[0].Items[0];
+        var first = layout[0].Items[0];
         Assert.Equal(ItemKind.Space, first.Kind);
-        Assert.True(layout.Lines[0].Items[1].X > 0);
+        Assert.True(layout[0].Items[1].X > 0);
     }
 
     [Fact]
@@ -84,7 +71,7 @@ public class LayoutEngineTests
     {
         var layout = TextLayout.Layout(new Paragraph { DefaultStyle = Style }, 300, Measurer(), _ => string.Empty);
 
-        var line = Assert.Single(layout.Lines);
+        var line = Assert.Single(layout);
         Assert.InRange(line.Height, 10, 14);
     }
 
@@ -103,7 +90,7 @@ public class LayoutEngineTests
         var pages = new LayoutEngine(FontRegistry.Current).Layout(document);
 
         Assert.True(pages.Count > 2);
-        Assert.Equal($"2 / {pages.Count}", TextOf(pages[1].Overlay));
+        Assert.Equal($"2 / {pages.Count}", TextOf(pages[1].HeadersAndFooters));
         Assert.StartsWith("Paragraph 0 ", TextOf(pages[0].Body));
         Assert.DoesNotContain("Paragraph 0 ", TextOf(pages[1].Body));
     }
@@ -128,6 +115,65 @@ public class LayoutEngineTests
         var firstOnPage2 = Flatten(pages[1].Body).OfType<TextOp>().First();
         Assert.True(firstOnPage1.Baseline > 20 + 30, $"baseline {firstOnPage1.Baseline}");
         Assert.True(firstOnPage2.Baseline < 20 + 30, $"baseline {firstOnPage2.Baseline}");
+    }
+
+    static Table TallTable(Section section, int rows, double rowHeight)
+    {
+        var table = section.AddTable();
+        table.ColumnWidths.Add(200);
+        for (var i = 0; i < rows; i++) table.AddRow().MinHeight = rowHeight;
+        return table;
+    }
+
+    [Fact]
+    public void Engine_FloatOverAPageBreak_ContinuesOnTheNextPageCutToEachPagesRows()
+    {
+        var document = new Document();
+        var section = document.AddSection();
+        section.PageHeight = 300;
+        section.TopMargin = section.BottomMargin = 50;
+        var table = TallTable(section, 20, 20);
+        table.Floats.Add(new TableFloat(8, 0, 100, [new RowShape(0, 0, 50, 100, 0, 0, SKColors.Red, null)]));
+
+        var pages = new LayoutEngine(FontRegistry.Current).Layout(document);
+
+        var first = Assert.Single(pages[0].Body.OfType<ClipOp>());
+        var second = Assert.Single(pages[1].Body.OfType<ClipOp>());
+        Assert.Equal(50 + 8 * 20, Assert.IsType<ShapeOp>(Assert.Single(first.Children)).Y, 0.01);
+        Assert.Equal(250, first.Y + first.Height, 0.01);
+        Assert.Equal(50 - 2 * 20, Assert.IsType<ShapeOp>(Assert.Single(second.Children)).Y, 0.01);
+        Assert.Equal(50, second.Y, 0.01);
+    }
+
+    [Theory]
+    [InlineData(101, 2)]
+    [InlineData(40, 1)]
+    public void Engine_FitPagesTall_ShrinksUntilTheRowsTakeNoMorePages(int rows, int pagesTall)
+    {
+        var document = new Document();
+        var section = document.AddSection();
+        section.PageHeight = 300;
+        var table = TallTable(section, rows, 20);
+        table.FitPagesTall = pagesTall;
+        table.FitScales = Enumerable.Range(0, 91).Select(i => (100 - i) / 100.0).ToList();
+
+        Assert.Equal(pagesTall, new LayoutEngine(FontRegistry.Current).Layout(document).Count);
+    }
+
+    [Fact]
+    public void Engine_VeryLargeFirstPageNumber_IsPrintedWithoutBuildingThatManyPages()
+    {
+        var document = new Document();
+        var section = document.AddSection();
+        section.FirstPageNumber = 2_000_000_000;
+        section.Blocks.Add(ParagraphOf("body"));
+        var footer = new Paragraph { DefaultStyle = Style };
+        footer.Add(new FieldRun(FieldKind.Page, Style));
+        section.PrimaryFooter.Blocks.Add(footer);
+
+        var pages = new LayoutEngine(FontRegistry.Current).Layout(document);
+
+        Assert.Equal("2000000000", TextOf(pages[0].HeadersAndFooters));
     }
 
     [Fact]
@@ -176,13 +222,14 @@ public class LayoutEngineTests
         var section = document.AddSection();
         var table = section.AddTable();
         table.ColumnWidths.AddRange([100, 100]);
-        table.DefaultBorders.SetAll(new BorderEdge(0.5, SKColors.Black));
         var first = table.AddRow();
         first.Cell(0).RowSpan = 2;
         first.Cell(0).Blocks.Add(ParagraphOf(string.Join(" ", Enumerable.Repeat("spanning text", 12))));
         first.Cell(1).Blocks.Add(ParagraphOf("a"));
         var second = table.AddRow();
         second.Cell(1).Blocks.Add(ParagraphOf("b"));
+        foreach (var cell in table.Rows.SelectMany(row => row.Cells).OfType<TableCell>())
+            cell.Borders.Bottom = new BorderEdge(0.5, SKColors.Black);
 
         var pages = new LayoutEngine(FontRegistry.Current).Layout(document);
 
@@ -220,7 +267,7 @@ public class LayoutEngineTests
 
         var layout = TextLayout.Layout(paragraph, 50, Measurer(), _ => string.Empty);
 
-        var line = Assert.Single(layout.Lines);
+        var line = Assert.Single(layout);
         Assert.True(line.Width > 50);
     }
 
@@ -228,9 +275,9 @@ public class LayoutEngineTests
     public void Engine_FontFallback_SplitsRunsByFace()
     {
         var paragraph = ParagraphOf("plain 😀 text");
-        var line = Assert.Single(TextLayout.Layout(paragraph, 300, Measurer(), _ => string.Empty).Lines);
+        var line = Assert.Single(TextLayout.Layout(paragraph, 300, Measurer(), _ => string.Empty));
 
-        var faces = line.Items.Where(i => i.Kind == ItemKind.Text).Select(i => i.Face!.Family).Distinct().ToList();
+        var faces = line.Items.Where(i => i.Kind == ItemKind.Text).Select(i => i.Source!.Face.Family).Distinct().ToList();
         Assert.True(faces.Count >= 2, string.Join(", ", faces));
     }
 
@@ -248,6 +295,28 @@ public class LayoutEngineTests
         Assert.InRange(output.Length, 1, 120_000);
         Assert.Equal(["Hello"], PdfProbe.Words(output.ToArray()));
         Assert.DoesNotMatch(@"/StemV 0(?![\d.])", System.Text.Encoding.Latin1.GetString(output.ToArray()));
+    }
+
+    [Fact]
+    public void Layout_LetterAfterAJoiner_GoesBackToTheTextFont()
+    {
+        var layout = TextLayout.Layout(ParagraphOf("\U0001F468\u200DA"), 300, Measurer(), _ => string.Empty);
+
+        var items = Assert.Single(layout).Items.Where(item => item.Kind == ItemKind.Text).ToList();
+        Assert.Equal("A", items[^1].Text);
+        Assert.DoesNotContain("Emoji", items[^1].Source!.Face.Family);
+    }
+
+    [Theory]
+    [InlineData("\U0001F468\u200D\U0001F469\u200D\U0001F467")]
+    [InlineData("\u2764\uFE0F\u200D\U0001F525")]
+    public void Layout_EmojiSequence_StaysInOneRunOfTheEmojiFont(string sequence)
+    {
+        var layout = TextLayout.Layout(ParagraphOf(sequence), 300, Measurer(), _ => string.Empty);
+
+        var item = Assert.Single(Assert.Single(layout).Items, item => item.Kind == ItemKind.Text);
+        Assert.Equal(sequence, item.Text);
+        Assert.Contains("Emoji", item.Source!.Face.Family);
     }
 
     [Fact]

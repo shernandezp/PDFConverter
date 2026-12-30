@@ -1,7 +1,6 @@
-using DocumentFormat.OpenXml;
-using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using Xunit;
+using static PDFConverter.Tests.TestWorkbook;
 
 namespace PDFConverter.Tests;
 
@@ -24,7 +23,7 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildMergedBorderSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var lines = ExtractLines(pdfBytes);
+        var lines = PdfProbe.Lines(pdfBytes, 1);
 
         // Find vertical lines on the right edge (highest X among vertical lines)
         var verticalLines = lines
@@ -65,7 +64,8 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildBorderExtensionSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var (lines, texts) = ExtractLinesAndTexts(pdfBytes);
+        var lines = PdfProbe.Lines(pdfBytes, 1);
+        var texts = PdfProbe.Texts(pdfBytes);
 
         var mergedText = texts.FirstOrDefault(t => t.Content.Contains("MERGED"));
         Assert.NotNull(mergedText);
@@ -92,7 +92,7 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildBorderExtensionSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var (lines, texts) = ExtractLinesAndTexts(pdfBytes);
+        var texts = PdfProbe.Texts(pdfBytes);
 
         var mergedText = texts.FirstOrDefault(t => t.Content.Contains("MERGED"));
         Assert.NotNull(mergedText);
@@ -116,7 +116,7 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildImageInMergeSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var images = ExtractImages(pdfBytes);
+        var images = PdfProbe.Images(pdfBytes, 1);
 
         Assert.True(images.Count >= 1,
             $"Expected at least 1 image (anchored in merged-away cell), found {images.Count}");
@@ -131,7 +131,7 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildConsistentBorderSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var (lines, texts) = ExtractLinesAndTexts(pdfBytes);
+        var texts = PdfProbe.Texts(pdfBytes);
 
         var mergedText = texts.FirstOrDefault(t => t.Content.Contains("FULLMERGE"));
         Assert.NotNull(mergedText);
@@ -150,7 +150,7 @@ public class ExcelMergedCellTests
     {
         var xlsx = BuildNarrowAnchorSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
-        var (_, texts) = ExtractLinesAndTexts(pdfBytes);
+        var texts = PdfProbe.Texts(pdfBytes);
 
         // "LONG TEXT HERE" should appear as a single text fragment
         // (not wrapped) because the merge is preserved for narrow anchors
@@ -160,395 +160,68 @@ public class ExcelMergedCellTests
             "Expected LONG TEXT to be present in PDF output");
     }
 
-    #region XLSX Builders
+    private static byte[] BuildMergedBorderSheet() => Create(
+        Enumerable.Range(1, 5).Select(r =>
+            Row(r, Enumerable.Range(0, 3).Select(c => Text($"{(char)('A' + c)}{r}", $"R{r}C{c}", 1)).ToArray())),
+        Merge("B2:C2"),
+        Styles(borders: [Edges(right: BorderStyleValues.Medium)], formats: [WithBorder(1)]),
+        name: "Sheet1");
 
-    /// <summary>
-    /// 5 rows × 3 cols. Merge at B2:C2 (row 1, cols 1-2).
-    /// All cells have right border (borderId=1). 
-    /// Tests BUG-034: merged-away C2 must still apply right border.
-    /// </summary>
-    private static byte[] BuildMergedBorderSheet()
+    private static byte[] BuildBorderExtensionSheet() => Create(
+        [
+            Row(1, Text("A1", "H1", 1), Text("B1", "H2", 1), Text("C1", "H3", 1)),
+            Row(2, Text("A2", "D1", 2), Text("B2", "D2", 2), Text("C2", "D3", 0)),
+            Row(3, Text("A3", "MERGED", 3)),
+            Row(4, Text("A4", "End", 0)),
+        ],
+        Merge("A3:C3", new Column { Min = 1, Max = 3, Width = 12, CustomWidth = true }),
+        Styles(
+            borders:
+            [
+                Edges(top: BorderStyleValues.Thin, bottom: BorderStyleValues.Thin),
+                Edges(bottom: BorderStyleValues.Medium),
+            ],
+            formats: [WithBorder(1), WithBorder(2), Centered()]),
+        name: "Sheet1");
+
+    private static byte[] BuildConsistentBorderSheet() => Create(
+        [
+            Row(1, Text("A1", "H1", 0), Text("B1", "H2", 0), Text("C1", "H3", 0)),
+            Row(2, Text("A2", "D1", 1), Text("B2", "D2", 1), Text("C2", "D3", 1)),
+            Row(3, Text("A3", "FULLMERGE", 2)),
+        ],
+        Merge("A3:C3", new Column { Min = 1, Max = 3, Width = 12, CustomWidth = true }),
+        Styles(borders: [Edges(bottom: BorderStyleValues.Medium)], formats: [WithBorder(1), Centered()]),
+        name: "Sheet1");
+
+    private static byte[] BuildNarrowAnchorSheet() => Create(
+        [
+            Row(1, Text("A1", "X", 0)),
+            Row(2, Text("A2", "a", 1), Text("B2", "b", 1), Text("C2", "c", 0)),
+            Row(3, Text("A3", "LONG TEXT HERE", 2)),
+            Row(4, Text("A4", "end", 0)),
+        ],
+        Merge("A3:E3",
+            new Column { Min = 1, Max = 1, Width = 2.5, CustomWidth = true },
+            new Column { Min = 2, Max = 5, Width = 12, CustomWidth = true }),
+        Styles(borders: [Edges(bottom: BorderStyleValues.Thin)], formats: [WithBorder(1), Centered()]),
+        name: "Sheet1");
+
+    private static byte[] BuildImageInMergeSheet() => Create(
+        [Row(1, Text("A1", "Header", 0)), Row(2, Text("A2", "", 0)), Row(3, Text("A3", "Footer", 0))],
+        Merge("A2:C2"),
+        Styles(),
+        part => [PictureOverB2(part, "TestImage")],
+        name: "Sheet1");
+
+    private static Action<Worksheet> Merge(string reference, params Column[] columns) => sheet =>
     {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            // Styles: borderId=0 (none), borderId=1 (right border)
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }),
-                          new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(
-                    new Border(),  // borderId=0: no borders
-                    new Border(    // borderId=1: right border
-                        new LeftBorder(),
-                        new RightBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Medium },
-                        new TopBorder(),
-                        new BottomBorder(),
-                        new DiagonalBorder())),
-                new CellFormats(
-                    new CellFormat(),                                  // styleIndex=0
-                    new CellFormat { BorderId = 1, ApplyBorder = true } // styleIndex=1
-                ));
-
-            var sheetData = new SheetData();
-            for (int r = 1; r <= 5; r++)
-            {
-                var row = new Row { RowIndex = (uint)r };
-                for (int c = 0; c < 3; c++)
-                {
-                    row.Append(new Cell
-                    {
-                        CellReference = $"{(char)('A' + c)}{r}",
-                        DataType = CellValues.String,
-                        CellValue = new CellValue($"R{r}C{c}"),
-                        StyleIndex = 1 // right border
-                    });
-                }
-                sheetData.Append(row);
-            }
-
-            var mergeCells = new MergeCells(
-                new MergeCell { Reference = "B2:C2" });
-
-            wsPart.Worksheet = new Worksheet(sheetData, mergeCells);
-        }
-
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// 4 rows × 3 cols (A-C). Row 2 has partial bottom borders:
-    /// A2 and B2 have bottom border (borderId=2), C2 has none (borderId=0).
-    /// Row 3 has a wide merge A3:C3 with no top border, text "MERGED", centered.
-    /// Anchor col A is 80pt wide (≥40pt threshold).
-    /// Tests BUG-035: border extension detection.
-    /// </summary>
-    private static byte[] BuildBorderExtensionSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }),
-                          new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(
-                    new Border(), // borderId=0: no borders
-                    new Border(   // borderId=1: top+bottom
-                        new LeftBorder(),
-                        new RightBorder(),
-                        new TopBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new BottomBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new DiagonalBorder()),
-                    new Border(   // borderId=2: bottom only
-                        new LeftBorder(),
-                        new RightBorder(),
-                        new TopBorder(),
-                        new BottomBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Medium },
-                        new DiagonalBorder())),
-                new CellFormats(
-                    new CellFormat(),                                                                     // 0: default
-                    new CellFormat { BorderId = 1, ApplyBorder = true },                                   // 1: top+bottom
-                    new CellFormat { BorderId = 2, ApplyBorder = true },                                   // 2: bottom only
-                    new CellFormat { ApplyAlignment = true, Alignment = new Alignment { Horizontal = HorizontalAlignmentValues.Center } } // 3: centered
-                ));
-
-            var columns = new Columns(
-                new Column { Min = 1, Max = 3, Width = 12, CustomWidth = true }); // ~80pt each
-
-            var sheetData = new SheetData();
-
-            // Row 1: headers with top+bottom borders
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(MakeCell("A1", "H1", 1), MakeCell("B1", "H2", 1), MakeCell("C1", "H3", 1));
-            sheetData.Append(row1);
-
-            // Row 2: A2 and B2 have bottom border, C2 has NO border (inconsistent)
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(MakeCell("A2", "D1", 2), MakeCell("B2", "D2", 2), MakeCell("C2", "D3", 0));
-            sheetData.Append(row2);
-
-            // Row 3: wide merge A3:C3, no top border, centered text "MERGED"
-            var row3 = new Row { RowIndex = 3 };
-            row3.Append(MakeCell("A3", "MERGED", 3));
-            sheetData.Append(row3);
-
-            // Row 4: data
-            var row4 = new Row { RowIndex = 4 };
-            row4.Append(MakeCell("A4", "End", 0));
-            sheetData.Append(row4);
-
-            var mergeCells = new MergeCells(
-                new MergeCell { Reference = "A3:C3" });
-
-            wsPart.Worksheet = new Worksheet(columns, sheetData, mergeCells);
-        }
-
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Same as border extension sheet but ALL cells in row 2 have bottom border
-    /// (consistent). The merge A3:C3 should NOT be flagged.
-    /// </summary>
-    private static byte[] BuildConsistentBorderSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }),
-                          new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(
-                    new Border(),
-                    new Border(
-                        new LeftBorder(),
-                        new RightBorder(),
-                        new TopBorder(),
-                        new BottomBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Medium },
-                        new DiagonalBorder())),
-                new CellFormats(
-                    new CellFormat(),
-                    new CellFormat { BorderId = 1, ApplyBorder = true },
-                    new CellFormat { ApplyAlignment = true, Alignment = new Alignment { Horizontal = HorizontalAlignmentValues.Center } }
-                ));
-
-            var columns = new Columns(
-                new Column { Min = 1, Max = 3, Width = 12, CustomWidth = true });
-
-            var sheetData = new SheetData();
-
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(MakeCell("A1", "H1", 0), MakeCell("B1", "H2", 0), MakeCell("C1", "H3", 0));
-            sheetData.Append(row1);
-
-            // All cells have bottom border — consistent
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(MakeCell("A2", "D1", 1), MakeCell("B2", "D2", 1), MakeCell("C2", "D3", 1));
-            sheetData.Append(row2);
-
-            var row3 = new Row { RowIndex = 3 };
-            row3.Append(MakeCell("A3", "FULLMERGE", 2));
-            sheetData.Append(row3);
-
-            var mergeCells = new MergeCells(
-                new MergeCell { Reference = "A3:C3" });
-
-            wsPart.Worksheet = new Worksheet(columns, sheetData, mergeCells);
-        }
-
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// 4 rows × 5 cols. Row 3 has merge A3:E3 with anchor col A at 15pt width
-    /// (below 40pt threshold). Even with inconsistent borders above, the merge
-    /// should be kept to prevent text wrapping.
-    /// </summary>
-    private static byte[] BuildNarrowAnchorSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }),
-                          new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(
-                    new Border(),
-                    new Border(
-                        new LeftBorder(),
-                        new RightBorder(),
-                        new TopBorder(),
-                        new BottomBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new DiagonalBorder())),
-                new CellFormats(
-                    new CellFormat(),
-                    new CellFormat { BorderId = 1, ApplyBorder = true },
-                    new CellFormat { ApplyAlignment = true, Alignment = new Alignment { Horizontal = HorizontalAlignmentValues.Center } }
-                ));
-
-            // Col A narrow (2.5 chars ≈ 15pt), cols B-E normal width
-            var columns = new Columns(
-                new Column { Min = 1, Max = 1, Width = 2.5, CustomWidth = true },
-                new Column { Min = 2, Max = 5, Width = 12, CustomWidth = true });
-
-            var sheetData = new SheetData();
-
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(MakeCell("A1", "X", 0));
-            sheetData.Append(row1);
-
-            // Row 2: partial bottom borders (A2 and B2 have border, C-E don't)
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(MakeCell("A2", "a", 1), MakeCell("B2", "b", 1), MakeCell("C2", "c", 0));
-            sheetData.Append(row2);
-
-            // Row 3: wide merge A3:E3 with narrow anchor col A
-            var row3 = new Row { RowIndex = 3 };
-            row3.Append(MakeCell("A3", "LONG TEXT HERE", 2));
-            sheetData.Append(row3);
-
-            var row4 = new Row { RowIndex = 4 };
-            row4.Append(MakeCell("A4", "end", 0));
-            sheetData.Append(row4);
-
-            var mergeCells = new MergeCells(
-                new MergeCell { Reference = "A3:E3" });
-
-            wsPart.Worksheet = new Worksheet(columns, sheetData, mergeCells);
-        }
-
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// 3 rows × 3 cols. Merge A2:C2. Image anchored at col B (fromCol=1),
-    /// which is inside the merge range but not at the anchor (col A).
-    /// Tests BUG-036: image in merged-away cell must still render.
-    /// </summary>
-    private static byte[] BuildImageInMergeSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(new Fill(new PatternFill { PatternType = PatternValues.None }),
-                          new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(new Border()),
-                new CellFormats(new CellFormat()));
-
-            var sheetData = new SheetData();
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(MakeCell("A1", "Header", 0));
-            sheetData.Append(row1);
-
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(MakeCell("A2", "", 0));
-            sheetData.Append(row2);
-
-            var row3 = new Row { RowIndex = 3 };
-            row3.Append(MakeCell("A3", "Footer", 0));
-            sheetData.Append(row3);
-
-            var mergeCells = new MergeCells(
-                new MergeCell { Reference = "A2:C2" });
-
-            // Add DrawingsPart with a TwoCellAnchor image at col B (inside merge)
-            var drawingsPart = wsPart.AddNewPart<DrawingsPart>();
-            var imagePart = drawingsPart.AddImagePart(ImagePartType.Png);
-            imagePart.FeedData(new MemoryStream(CreateMinimalPng()));
-            string imageRelId = drawingsPart.GetIdOfPart(imagePart);
-
-            drawingsPart.WorksheetDrawing = new DocumentFormat.OpenXml.Drawing.Spreadsheet.WorksheetDrawing(
-                new DocumentFormat.OpenXml.Drawing.Spreadsheet.TwoCellAnchor(
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.FromMarker(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnId("1"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnOffset("0"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowId("1"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowOffset("0")),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.ToMarker(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnId("2"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnOffset("0"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowId("2"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowOffset("0")),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.Picture(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualPictureProperties(
-                            new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualDrawingProperties { Id = 2, Name = "TestImage" },
-                            new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualPictureDrawingProperties()),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.BlipFill(
-                            new DocumentFormat.OpenXml.Drawing.Blip { Embed = imageRelId },
-                            new DocumentFormat.OpenXml.Drawing.Stretch(new DocumentFormat.OpenXml.Drawing.FillRectangle())),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ShapeProperties(
-                            new DocumentFormat.OpenXml.Drawing.Transform2D(
-                                new DocumentFormat.OpenXml.Drawing.Offset { X = 0, Y = 0 },
-                                new DocumentFormat.OpenXml.Drawing.Extents { Cx = 914400, Cy = 914400 }),
-                            new DocumentFormat.OpenXml.Drawing.PresetGeometry(
-                                new DocumentFormat.OpenXml.Drawing.AdjustValueList()) { Preset = DocumentFormat.OpenXml.Drawing.ShapeTypeValues.Rectangle })),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.ClientData()));
-
-            // Link drawing to worksheet
-            var drawingRelId = wsPart.GetIdOfPart(drawingsPart);
-            wsPart.Worksheet = new Worksheet(sheetData, mergeCells, new Drawing { Id = drawingRelId });
-        }
-
-        return ms.ToArray();
-    }
-
-    #endregion
-
-    #region Helpers
-
-    private static Cell MakeCell(string reference, string value, uint styleIndex) => new()
-    {
-        CellReference = reference,
-        DataType = CellValues.String,
-        CellValue = new CellValue(value),
-        StyleIndex = styleIndex
+        if (columns.Length > 0) sheet.InsertAt(new Columns(columns), 0);
+        sheet.Append(new MergeCells(new MergeCell { Reference = reference }));
     };
 
-    /// <summary>
-    /// Returns a valid 2×2 red PNG image (124 bytes).
-    /// Pre-generated to avoid System.Drawing dependency (Windows-only).
-    /// </summary>
-    private static byte[] CreateMinimalPng() =>
-    [
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00,
-        0x01, 0x73, 0x52, 0x47, 0x42, 0x00, 0xAE, 0xCE, 0x1C, 0xE9, 0x00, 0x00,
-        0x00, 0x04, 0x67, 0x41, 0x4D, 0x41, 0x00, 0x00, 0xB1, 0x8F, 0x0B, 0xFC,
-        0x61, 0x05, 0x00, 0x00, 0x00, 0x09, 0x70, 0x48, 0x59, 0x73, 0x00, 0x00,
-        0x0E, 0xC3, 0x00, 0x00, 0x0E, 0xC3, 0x01, 0xC7, 0x6F, 0xA8, 0x64, 0x00,
-        0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x18, 0x57, 0x63, 0xF8, 0xCF,
-        0xC0, 0xF0, 0x1F, 0x84, 0x19, 0x60, 0x0C, 0x00, 0x47, 0xCA, 0x07, 0xF9,
-        0x3C, 0xE4, 0x09, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
-        0xAE, 0x42, 0x60, 0x82
-    ];
+    private static CellFormat WithBorder(uint id) => new() { BorderId = id, ApplyBorder = true };
 
-    private static List<PdfLine> ExtractLines(byte[] pdfBytes) => PdfProbe.Lines(pdfBytes, 1);
-
-    private static List<PdfImage> ExtractImages(byte[] pdfBytes) => PdfProbe.Images(pdfBytes, 1);
-
-    private static (List<PdfLine> Lines, List<PdfText> Texts) ExtractLinesAndTexts(byte[] pdfBytes) =>
-        (PdfProbe.Lines(pdfBytes, 1), PdfProbe.Texts(pdfBytes));
-
-    #endregion
+    private static CellFormat Centered() =>
+        new() { ApplyAlignment = true, Alignment = new Alignment { Horizontal = HorizontalAlignmentValues.Center } };
 }

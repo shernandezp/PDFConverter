@@ -1,6 +1,7 @@
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Graphics;
+using Xunit;
 
 namespace PDFConverter.Tests;
 
@@ -13,6 +14,16 @@ internal record PdfLine(double X1, double Y1, double X2, double Y2, double Width
 /// <summary>Reads back generated PDFs; coordinates are PDF user space (origin bottom-left).</summary>
 internal static class PdfProbe
 {
+    public static void AssertValid(byte[] pdfBytes)
+    {
+        Assert.NotNull(pdfBytes);
+        Assert.True(pdfBytes.Length > 100, "PDF too small to be valid");
+        Assert.Equal((byte)'%', pdfBytes[0]);
+        Assert.Equal((byte)'P', pdfBytes[1]);
+        Assert.Equal((byte)'D', pdfBytes[2]);
+        Assert.Equal((byte)'F', pdfBytes[3]);
+    }
+
     public static int PageCount(byte[] pdfBytes)
     {
         using var document = PdfDocument.Open(pdfBytes);
@@ -50,10 +61,11 @@ internal static class PdfProbe
         return texts;
     }
 
-    public static List<string> Words(byte[] pdfBytes)
+    public static List<string> Words(byte[] pdfBytes, int? pageNumber = null)
     {
         using var document = PdfDocument.Open(pdfBytes);
-        return document.GetPages().SelectMany(page => page.GetWords()).Select(word => word.Text.Trim())
+        return document.GetPages().Where(page => pageNumber == null || page.Number == pageNumber)
+            .SelectMany(page => page.GetWords()).Select(word => word.Text.Trim())
             .Where(text => text.Length > 0).ToList();
     }
 

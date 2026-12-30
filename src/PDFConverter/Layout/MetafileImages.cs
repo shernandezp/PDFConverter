@@ -7,90 +7,89 @@ internal static class MetafileImages
     static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     static readonly byte[] JpegSignature = [0xFF, 0xD8, 0xFF];
 
+    const uint EmrComment = 70;
+    const uint EmrBitBlt = 76;
+    const uint EmrStretchBlt = 77;
+    const uint EmrSetDiBitsToDevice = 80;
+    const uint EmrStretchDiBits = 81;
+
+    const ushort MetaDibStretchBlt = 0x0B41;
+    const ushort MetaStretchDib = 0x0F43;
+    const ushort MetaSetDibToDev = 0x0D33;
+
     public static byte[]? ExtractRaster(byte[] data)
     {
-        try
-        {
-            if (data.Length > 44 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 1
-                && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(40)) == 0x464D4520)
-                return FromEmf(data);
-            if (data.Length > 22 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 0x9AC6CDD7)
-                return FromWmf(data, 22);
-            if (data.Length > 18 && BinaryPrimitives.ReadUInt16LittleEndian(data) is 1 or 2)
-                return FromWmf(data, 0);
-        }
-        catch
-        {
-        }
+        if (data.Length > 44 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 1
+            && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(40)) == 0x464D4520)
+            return Largest(EmfPictures(data));
+        if (data.Length > 22 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 0x9AC6CDD7)
+            return Largest(WmfPictures(data, 22));
+        if (data.Length > 18 && BinaryPrimitives.ReadUInt16LittleEndian(data) is 1 or 2)
+            return Largest(WmfPictures(data, 0));
         return null;
     }
 
-    static byte[]? FromEmf(byte[] data)
+    static byte[]? Largest(IEnumerable<byte[]?> pictures)
     {
-        var position = 0;
         byte[]? best = null;
         var bestPixels = 0L;
+        try
+        {
+            foreach (var picture in pictures)
+            {
+                var pixels = Pixels(picture);
+                if (pixels <= bestPixels) continue;
+                best = picture;
+                bestPixels = pixels;
+            }
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // A malformed record ends the scan; the pictures before it are still good.
+        }
+        return best;
+    }
+
+    static IEnumerable<byte[]?> EmfPictures(byte[] data)
+    {
+        var position = 0;
         while (position + 8 <= data.Length)
         {
             var type = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(position));
             var size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(position + 4));
-            if (size < 8 || position + size > data.Length) break;
-            var record = data.AsSpan(position, size);
+            if (size < 8 || position + size > data.Length) yield break;
 
-            byte[]? candidate = type switch
+            yield return type switch
             {
-                76 => Dib(record, 84, 88, 92, 96),
-                77 => Dib(record, 84, 88, 92, 96),
-                80 => Dib(record, 48, 52, 56, 60),
-                81 => Dib(record, 48, 52, 56, 60),
-                70 => EmbeddedEncoded(record),
+                EmrBitBlt or EmrStretchBlt => Dib(data.AsSpan(position, size), 84, 88, 92, 96),
+                EmrSetDiBitsToDevice or EmrStretchDiBits => Dib(data.AsSpan(position, size), 48, 52, 56, 60),
+                EmrComment => EmbeddedEncoded(data.AsSpan(position, size)),
                 _ => null,
             };
-            if (candidate != null)
-            {
-                var pixels = Pixels(candidate);
-                if (pixels > bestPixels)
-                {
-                    best = candidate;
-                    bestPixels = pixels;
-                }
-            }
             position += size;
         }
-        return best;
     }
 
-    static byte[]? FromWmf(byte[] data, int start)
+    static IEnumerable<byte[]?> WmfPictures(byte[] data, int start)
     {
         var position = start + 18;
-        byte[]? best = null;
-        var bestPixels = 0L;
         while (position + 6 <= data.Length)
         {
             var size = (int)(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(position)) * 2);
             var function = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(position + 4));
-            if (size < 6 || position + size > data.Length) break;
+            if (size < 6 || position + size > data.Length) yield break;
 
             var dibOffset = function switch
             {
-                0x0B41 => 6 + 2 * 10,
-                0x0F43 => 6 + 2 * 11,
-                0x0D33 => 6 + 2 * 9,
+                MetaDibStretchBlt => 6 + 2 * 10,
+                MetaStretchDib => 6 + 2 * 11,
+                MetaSetDibToDev => 6 + 2 * 9,
                 _ => -1,
             };
             if (dibOffset > 0 && dibOffset < size)
-            {
-                var candidate = BmpFromDib(data.AsSpan(position + dibOffset, size - dibOffset));
-                var pixels = Pixels(candidate);
-                if (candidate != null && pixels > bestPixels)
-                {
-                    best = candidate;
-                    bestPixels = pixels;
-                }
-            }
+                yield return BmpFromDib(data.AsSpan(position + dibOffset, size - dibOffset));
             position += size;
         }
-        return best;
     }
 
     static byte[]? Dib(ReadOnlySpan<byte> record, int offBmi, int cbBmi, int offBits, int cbBits)

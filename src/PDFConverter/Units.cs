@@ -12,7 +12,6 @@ internal static class Units
     public const double EighthPointsPerPoint = 8.0;
     public const double HalfPointsPerPoint = 2.0;
     public const double TwipsPerLine = 240.0;
-    public const double PointsPerPixel = 0.75;
 
     /// <summary>Fiftieths of a percent, the unit used by w:tblW and w:tcW when type="pct".</summary>
     public const double FiftiethsOfPercentPerWhole = 5000.0;
@@ -21,6 +20,8 @@ internal static class Units
     public const double ThousandthsOfPercentPerWhole = 100000.0;
 
     public static double EmuToPoints(long emu) => emu / EmuPerPoint;
+
+    public static double CentimetersToPoints(double centimeters) => centimeters / 2.54 * 72;
 
     public static double TwipsToPoints(double twips) => twips / TwipsPerPoint;
 

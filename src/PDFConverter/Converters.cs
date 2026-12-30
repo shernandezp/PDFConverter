@@ -92,4 +92,34 @@ public static class Converters
     {
         return XlsxConverter.XlsxToPdfBytes(xlsxStream);
     }
+
+    public static void DocxToPdf(string docxPath, string pdfPath, ConversionOptions? options) =>
+        DocxConverter.DocxToPdf(docxPath, pdfPath, options);
+
+    public static void DocxToPdf(Stream docxStream, string pdfPath, ConversionOptions? options) =>
+        DocxConverter.DocxToPdf(docxStream, pdfPath, options);
+
+    public static void DocxToPdf(byte[] docxBytes, string pdfPath, ConversionOptions? options) =>
+        DocxConverter.DocxToPdf(docxBytes, pdfPath, options);
+
+    public static byte[] DocxToPdfBytes(byte[] docxBytes, ConversionOptions? options) =>
+        DocxConverter.DocxToPdfBytes(docxBytes, options);
+
+    public static byte[] DocxToPdfBytes(Stream docxStream, ConversionOptions? options) =>
+        DocxConverter.DocxToPdfBytes(docxStream, options);
+
+    public static void XlsxToPdf(string xlsxPath, string pdfPath, ConversionOptions? options) =>
+        XlsxConverter.XlsxToPdf(xlsxPath, pdfPath, options);
+
+    public static void XlsxToPdf(Stream xlsxStream, string pdfPath, ConversionOptions? options) =>
+        XlsxConverter.XlsxToPdf(xlsxStream, pdfPath, options);
+
+    public static void XlsxToPdf(byte[] xlsxBytes, string pdfPath, ConversionOptions? options) =>
+        XlsxConverter.XlsxToPdf(xlsxBytes, pdfPath, options);
+
+    public static byte[] XlsxToPdfBytes(byte[] xlsxBytes, ConversionOptions? options) =>
+        XlsxConverter.XlsxToPdfBytes(xlsxBytes, options);
+
+    public static byte[] XlsxToPdfBytes(Stream xlsxStream, ConversionOptions? options) =>
+        XlsxConverter.XlsxToPdfBytes(xlsxStream, options);
 }

@@ -1,23 +1,13 @@
 using PDFConverter.Layout;
 using SkiaSharp;
 using Xunit;
+using static PDFConverter.Tests.TestLayout;
 
 namespace PDFConverter.Tests;
 
 public class TextFlowTests
 {
-    static readonly TextStyle Style = new("Arial", 10);
-
     static TextFlowTests() => OpenXmlHelpers.EnsureFontResolverInitialized();
-
-    static TextMeasurer Measurer() => new(FontRegistry.Current);
-
-    static Paragraph ParagraphOf(string text)
-    {
-        var paragraph = new Paragraph { DefaultStyle = Style };
-        paragraph.Add(new TextRun(text, Style));
-        return paragraph;
-    }
 
     static ImageSource Picture()
     {
@@ -31,7 +21,7 @@ public class TextFlowTests
     {
         var document = new Document();
         var section = document.AddSection();
-        section.Blocks.Add(new FloatingBlock
+        section.Blocks.Add(new FloatingImage
         {
             Image = Picture(), Left = 0, Top = 0, Width = pictureWidth, Height = 40, WrapSide = side,
             DistanceRight = 5, DistanceLeft = 5,
@@ -60,7 +50,7 @@ public class TextFlowTests
     {
         var document = new Document();
         var section = document.AddSection();
-        section.Blocks.Add(new FloatingBlock
+        section.Blocks.Add(new FloatingImage
         {
             Image = Picture(), Left = section.ContentWidth - 100, Top = 0, Width = 100, Height = 40, WrapSide = WrapSide.Left,
         });
@@ -77,7 +67,7 @@ public class TextFlowTests
     [Fact]
     public void SquareWrap_WhenTooLittleRoomRemains_TextStartsBelowThePicture()
     {
-        var (section, pages) = LayoutBesidePicture(section_width(), WrapSide.Both);
+        var (section, pages) = LayoutBesidePicture(section_width(), WrapSide.Largest);
 
         var first = pages[0].Body.OfType<TextOp>().First();
         Assert.True(first.Baseline > section.TopMargin + 40, $"baseline={first.Baseline}");
@@ -86,15 +76,14 @@ public class TextFlowTests
     static double section_width() => new Section().ContentWidth - 20;
 
     [Fact]
-    public void Shaping_AppliesKerning()
+    public void Shaping_KernsOnlyWhenAsked()
     {
         var measurer = Measurer();
         var face = FontRegistry.Current.Resolve("Arial", false, false);
+        var separate = measurer.Shape(face, 12, "A").Width + measurer.Shape(face, 12, "V").Width;
 
-        var pair = measurer.Width(face, 12, "AV");
-        var separate = measurer.Width(face, 12, "A") + measurer.Width(face, 12, "V");
-
-        Assert.True(pair < separate - 0.3, $"pair={pair} separate={separate}");
+        Assert.Equal(separate, measurer.Shape(face, 12, "AV").Width, 0.01);
+        Assert.True(measurer.Shape(face, 12, "AV", kerning: true).Width < separate - 0.3);
     }
 
     [Fact]
@@ -114,7 +103,7 @@ public class TextFlowTests
     }
 
     static LaidOutLine SingleLine(Paragraph paragraph) =>
-        Assert.Single(TextLayout.Layout(paragraph, 400, Measurer(), _ => string.Empty).Lines);
+        Assert.Single(TextLayout.Layout(paragraph, 400, Measurer(), _ => string.Empty));
 
     [Fact]
     public void RightToLeftParagraph_PlacesLogicallyFirstTextOnTheRight()
@@ -171,7 +160,7 @@ public class TextFlowTests
     {
         var document = new Document();
         var section = document.AddSection();
-        section.Blocks.Add(new FloatingBlock { Image = Picture(), Left = 0, Top = 0, Width = 40, Height = 40 });
+        section.Blocks.Add(new FloatingImage { Image = Picture(), Left = 0, Top = 0, Width = 40, Height = 40 });
         using var engine = new LayoutEngine(FontRegistry.Current);
         var pages = engine.Layout(document);
 

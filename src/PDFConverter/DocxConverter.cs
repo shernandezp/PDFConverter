@@ -7,72 +7,64 @@ namespace PDFConverter;
 public static class DocxConverter
 {
     /// <summary>Convert a DOCX file to PDF at the specified path.</summary>
-    public static void DocxToPdf(string docxPath, string pdfPath)
-    {
-        using var word = WordprocessingDocument.Open(docxPath, false);
-        DocxToPdfInternal(word, pdfPath);
-    }
+    public static void DocxToPdf(string docxPath, string pdfPath) => DocxToPdf(docxPath, pdfPath, null);
 
     /// <summary>Convert a DOCX stream to PDF at the specified path. The stream is left open.</summary>
-    public static void DocxToPdf(Stream docxStream, string pdfPath)
-    {
-        using var buffer = Copy(docxStream);
-        using var word = WordprocessingDocument.Open(buffer, false);
-        DocxToPdfInternal(word, pdfPath);
-    }
+    public static void DocxToPdf(Stream docxStream, string pdfPath) => DocxToPdf(docxStream, pdfPath, null);
 
     /// <summary>Convert DOCX bytes to PDF at the specified path.</summary>
-    public static void DocxToPdf(byte[] docxBytes, string pdfPath)
-    {
-        using var buffer = new MemoryStream(docxBytes);
-        using var word = WordprocessingDocument.Open(buffer, false);
-        DocxToPdfInternal(word, pdfPath);
-    }
+    public static void DocxToPdf(byte[] docxBytes, string pdfPath) => DocxToPdf(docxBytes, pdfPath, null);
 
     /// <summary>Convert DOCX bytes to PDF and return the PDF bytes.</summary>
-    public static byte[] DocxToPdfBytes(byte[] docxBytes)
+    public static byte[] DocxToPdfBytes(byte[] docxBytes) => DocxToPdfBytes(docxBytes, null);
+
+    /// <summary>Convert a DOCX stream to PDF and return the PDF bytes. The stream is left open.</summary>
+    public static byte[] DocxToPdfBytes(Stream docxStream) => DocxToPdfBytes(docxStream, null);
+
+    public static void DocxToPdf(string docxPath, string pdfPath, ConversionOptions? options)
+    {
+        using var word = WordprocessingDocument.Open(docxPath, false);
+        Render(word, () => File.Create(pdfPath), options);
+    }
+
+    public static void DocxToPdf(Stream docxStream, string pdfPath, ConversionOptions? options)
+    {
+        ArgumentNullException.ThrowIfNull(docxStream);
+        DocxToPdf(docxStream.ReadToEnd(), pdfPath, options);
+    }
+
+    public static void DocxToPdf(byte[] docxBytes, string pdfPath, ConversionOptions? options)
     {
         using var buffer = new MemoryStream(docxBytes);
         using var word = WordprocessingDocument.Open(buffer, false);
-        return RenderToBytes(word);
+        Render(word, () => File.Create(pdfPath), options);
     }
 
-    /// <summary>Convert a DOCX stream to PDF and return the PDF bytes. The stream is left open.</summary>
-    public static byte[] DocxToPdfBytes(Stream docxStream)
+    public static byte[] DocxToPdfBytes(byte[] docxBytes, ConversionOptions? options)
     {
-        using var buffer = Copy(docxStream);
+        using var buffer = new MemoryStream(docxBytes);
         using var word = WordprocessingDocument.Open(buffer, false);
-        return RenderToBytes(word);
-    }
-
-    internal static void DocxToPdfInternal(WordprocessingDocument word, string pdfPath)
-    {
-        using var output = File.Create(pdfPath);
-        Render(word, output);
-    }
-
-    internal static byte[] RenderToBytes(WordprocessingDocument word)
-    {
-        using var output = new MemoryStream();
-        Render(word, output);
+        var output = new MemoryStream();
+        Render(word, () => output, options);
         return output.ToArray();
     }
 
-    static void Render(WordprocessingDocument word, Stream output)
+    public static byte[] DocxToPdfBytes(Stream docxStream, ConversionOptions? options)
     {
-        OpenXmlHelpers.EnsureFontResolverInitialized();
-        using var images = new ImageStore();
-        var document = WordDocumentBuilder.Build(word, images);
-        using var engine = new LayoutEngine(FontRegistry.Current);
-        var pages = engine.Layout(document);
-        SkiaPdfWriter.Write(pages, output, document);
+        ArgumentNullException.ThrowIfNull(docxStream);
+        return DocxToPdfBytes(docxStream.ReadToEnd(), options);
     }
 
-    static MemoryStream Copy(Stream source)
+    static void Render(WordprocessingDocument word, Func<Stream> openOutputOnceLaidOut, ConversionOptions? options)
     {
-        var buffer = new MemoryStream();
-        source.CopyTo(buffer);
-        buffer.Position = 0;
-        return buffer;
+        options ??= ConversionOptions.Default;
+        OpenXmlHelpers.EnsureFontResolverInitialized();
+        using var images = new ImageStore();
+        var document = WordDocumentBuilder.Build(word, images, options.Warning);
+        using var engine = new LayoutEngine(FontRegistry.Current, options.Warning);
+        var pages = engine.Layout(document);
+
+        using var output = openOutputOnceLaidOut();
+        SkiaPdfWriter.Write(pages, output, document, options.Timestamp?.UtcDateTime);
     }
 }

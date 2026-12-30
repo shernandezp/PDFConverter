@@ -7,19 +7,11 @@ namespace PDFConverter.Tests;
 
 public class WordNumberingTests : IDisposable
 {
-    readonly MemoryStream _stream = new();
-    readonly WordprocessingDocument _document;
-
-    public WordNumberingTests()
-    {
-        _document = WordprocessingDocument.Create(_stream, WordprocessingDocumentType.Document);
-        _document.AddMainDocumentPart().Document = new W.Document(new W.Body());
-    }
+    readonly WordprocessingDocument _document = TestDocx.OpenEmpty();
 
     public void Dispose()
     {
         _document.Dispose();
-        _stream.Dispose();
         GC.SuppressFinalize(this);
     }
 

@@ -3,7 +3,7 @@ using System.Text;
 namespace PDFConverter;
 
 /// <summary>Reads the name table of a TrueType/OpenType font.</summary>
-public static class FontUtils
+internal static class FontUtils
 {
     /// <summary>Maps nameId to value (1 = family, 2 = subfamily). Returns an empty map on failure.</summary>
     public static Dictionary<int, string> ReadFontNames(byte[] data)
@@ -60,7 +60,7 @@ public static class FontUtils
                 result[record.NameId] = encoding.GetString(raw).Trim('\0').Trim();
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or ArgumentException)
         {
             return result;
         }

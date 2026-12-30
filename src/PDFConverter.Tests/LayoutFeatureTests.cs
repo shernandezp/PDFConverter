@@ -1,28 +1,18 @@
 using PDFConverter.Layout;
 using SkiaSharp;
 using Xunit;
+using static PDFConverter.Tests.TestLayout;
 
 namespace PDFConverter.Tests;
 
 public class LayoutFeatureTests
 {
-    static readonly TextStyle Style = new("Arial", 10);
-
     static LayoutFeatureTests() => OpenXmlHelpers.EnsureFontResolverInitialized();
-
-    static TextMeasurer Measurer() => new(FontRegistry.Current);
-
-    static Paragraph ParagraphOf(string text, TextStyle? style = null)
-    {
-        var paragraph = new Paragraph { DefaultStyle = Style };
-        paragraph.Add(new TextRun(text, style ?? Style));
-        return paragraph;
-    }
 
     static List<DrawOp> EmitSingleLine(Paragraph paragraph)
     {
         var measurer = Measurer();
-        var line = Assert.Single(TextLayout.Layout(paragraph, 400, measurer, _ => string.Empty).Lines);
+        var line = Assert.Single(TextLayout.Layout(paragraph, 400, measurer, _ => string.Empty));
         var ops = new List<DrawOp>();
         TextLayout.Emit(line, 0, 0, _ => string.Empty, measurer, ops);
         return ops;
@@ -31,9 +21,9 @@ public class LayoutFeatureTests
     [Fact]
     public void LetterSpacing_WidensTheRunByOneSpacingPerCharacter()
     {
-        var plain = TextLayout.Layout(ParagraphOf("abcd"), 400, Measurer(), _ => string.Empty).Lines[0].Width;
+        var plain = TextLayout.Layout(ParagraphOf("abcd"), 400, Measurer(), _ => string.Empty)[0].Width;
         var spaced = TextLayout.Layout(ParagraphOf("abcd", Style with { LetterSpacing = 2 }), 400, Measurer(), _ => string.Empty)
-            .Lines[0].Width;
+            [0].Width;
 
         Assert.Equal(plain + 8, spaced, 0.01);
     }
@@ -41,9 +31,9 @@ public class LayoutFeatureTests
     [Fact]
     public void WidthScale_ScalesTheRunWidth()
     {
-        var plain = TextLayout.Layout(ParagraphOf("abcd"), 400, Measurer(), _ => string.Empty).Lines[0].Width;
+        var plain = TextLayout.Layout(ParagraphOf("abcd"), 400, Measurer(), _ => string.Empty)[0].Width;
         var narrow = TextLayout.Layout(ParagraphOf("abcd", Style with { WidthScale = 0.5 }), 400, Measurer(), _ => string.Empty)
-            .Lines[0].Width;
+            [0].Width;
 
         Assert.Equal(plain / 2, narrow, 0.1);
     }
@@ -75,8 +65,8 @@ public class LayoutFeatureTests
         var document = new Document();
         var section = document.AddSection();
         var paragraph = ParagraphOf("boxed");
-        paragraph.Borders = new Borders();
-        paragraph.Borders.SetAll(new BorderEdge(1, SKColors.Black));
+        var edge = new BorderEdge(1, SKColors.Black);
+        paragraph.Borders = new Borders { Top = edge, Bottom = edge, Left = edge, Right = edge };
         section.Blocks.Add(paragraph);
 
         var pages = new LayoutEngine(FontRegistry.Current).Layout(document);
@@ -113,12 +103,13 @@ public class LayoutFeatureTests
         return document;
     }
 
-    static string PageText(Page page) => string.Join(" ", page.Body.OfType<TextOp>().Select(op => op.Text));
+    static string PageText(Page page) =>
+        string.Join(" ", page.Body.OfType<TextOp>().Select(op => op.Text).Where(text => !string.IsNullOrWhiteSpace(text)));
 
     [Fact]
     public void WidowControl_MovesAParagraphWhoseFirstLineWouldBeAlone()
     {
-        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty).Lines[0].Height;
+        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty)[0].Height;
         var pageHeight = 40 + lineHeight * 10.5;
 
         var pages = new LayoutEngine(FontRegistry.Current).Layout(TwoParagraphDocument(pageHeight, 9, 5));
@@ -130,7 +121,7 @@ public class LayoutFeatureTests
     [Fact]
     public void WidowControl_Off_LetsASingleLineStayOnThePage()
     {
-        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty).Lines[0].Height;
+        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty)[0].Height;
         var pageHeight = 40 + lineHeight * 10.5;
 
         var pages = new LayoutEngine(FontRegistry.Current).Layout(
@@ -142,7 +133,7 @@ public class LayoutFeatureTests
     [Fact]
     public void KeepTogether_MovesTheWholeParagraph()
     {
-        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty).Lines[0].Height;
+        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty)[0].Height;
         var pageHeight = 40 + lineHeight * 10.5;
 
         var pages = new LayoutEngine(FontRegistry.Current).Layout(
@@ -155,7 +146,7 @@ public class LayoutFeatureTests
     [Fact]
     public void KeepWithNext_MovesTheHeadingToThePageOfItsParagraph()
     {
-        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty).Lines[0].Height;
+        var lineHeight = TextLayout.Layout(ParagraphOf("x"), 400, Measurer(), _ => string.Empty)[0].Height;
         var document = new Document();
         var section = document.AddSection();
         section.PageHeight = 40 + lineHeight * 10.5;
@@ -204,11 +195,11 @@ public class LayoutFeatureTests
     [InlineData("hair", "Dotted")]
     [InlineData("dotDash", "DotDash")]
     [InlineData("mediumDashDotDot", "DotDotDash")]
-    [InlineData("single", "Single")]
-    [InlineData(null, "Single")]
+    [InlineData("single", "Solid")]
+    [InlineData(null, "Solid")]
     public void BorderPatterns_MapWordAndExcelStyleNames(string? style, string expected)
     {
-        Assert.Equal(Enum.Parse<UnderlineStyle>(expected), BorderPatterns.From(style));
+        Assert.Equal(Enum.Parse<LinePattern>(expected), BorderPatterns.From(style));
     }
 }
 

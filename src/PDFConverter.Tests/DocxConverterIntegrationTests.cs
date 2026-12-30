@@ -2,6 +2,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Xunit;
+using static PDFConverter.Tests.TestDocx;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace PDFConverter.Tests;
@@ -29,16 +30,6 @@ public class DocxConverterIntegrationTests : IDisposable
         return path;
     }
 
-    private static void AssertValidPdf(byte[] pdfBytes)
-    {
-        Assert.NotNull(pdfBytes);
-        Assert.True(pdfBytes.Length > 100, "PDF too small to be valid");
-        Assert.Equal((byte)'%', pdfBytes[0]);
-        Assert.Equal((byte)'P', pdfBytes[1]);
-        Assert.Equal((byte)'D', pdfBytes[2]);
-        Assert.Equal((byte)'F', pdfBytes[3]);
-    }
-
     #region Basic Conversion
 
     /// <summary>
@@ -50,7 +41,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildSimpleDocx("Hello World");
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Equal(1, PdfProbe.PageCount(pdfBytes));
     }
 
@@ -79,7 +70,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildMultiParagraphDocx(5, "Short paragraph.");
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Equal(1, PdfProbe.PageCount(pdfBytes));
     }
 
@@ -98,7 +89,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.DocxToPdfBytes(docx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         // PDF may split text into separate word fragments
         Assert.Contains(texts, t => t.Content.Contains("Styled"));
     }
@@ -112,7 +103,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildStyledDocx(bold: false, italic: true, fontSize: 12);
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     /// <summary>
@@ -124,7 +115,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildStyledDocx(bold: false, italic: false, fontSize: 36);
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     #endregion
@@ -142,7 +133,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.DocxToPdfBytes(docx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         // Verify at least some cell content is present
         Assert.Contains(texts, t => t.Content.Contains("R1C1"));
         Assert.Contains(texts, t => t.Content.Contains("R3C3"));
@@ -158,7 +149,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.DocxToPdfBytes(docx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Contains(texts, t => t.Content.Contains("Header1"));
     }
 
@@ -176,7 +167,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildLandscapeDocx();
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
 
         var (width, height) = PdfProbe.PageSize(pdfBytes);
 
@@ -198,7 +189,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildTableWithFooterDocx();
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         var texts = PdfProbe.Texts(pdfBytes);
 
         // Table content and footer text should both be present
@@ -224,7 +215,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildImageWithHyperlinkDocx("https://example.com/test");
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
 
         // Scan the raw PDF bytes for link annotation markers
         var pdfText = System.Text.Encoding.ASCII.GetString(pdfBytes);
@@ -243,7 +234,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildDocxWithFullPageHeaderImage();
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Equal(1, PdfProbe.PageCount(pdfBytes));
 
         var texts = PdfProbe.Texts(pdfBytes);
@@ -299,7 +290,7 @@ public class DocxConverterIntegrationTests : IDisposable
         using var stream = new MemoryStream(docx);
         var pdfBytes = Converters.DocxToPdfBytes(stream);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     /// <summary>
@@ -311,7 +302,7 @@ public class DocxConverterIntegrationTests : IDisposable
         var docx = BuildSimpleDocx("Byte array overload test");
         var pdfBytes = Converters.DocxToPdfBytes(docx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     #endregion
@@ -445,345 +436,91 @@ public class DocxConverterIntegrationTests : IDisposable
 
     #endregion
 
-    #region DOCX Builders
+    private static byte[] BuildSimpleDocx(string text) => Create(TextParagraph(text));
 
-    /// <summary>
-    /// Builds a minimal DOCX with a single paragraph.
-    /// </summary>
-    private static byte[] BuildSimpleDocx(string text)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            mainPart.Document = new Document(
-                new Body(
-                    new W.Paragraph(
-                        new W.Run(new W.Text(text)))));
-        }
-        return ms.ToArray();
-    }
+    private static byte[] BuildMultiParagraphDocx(int count, string text) =>
+        Create(Enumerable.Range(1, count).Select(i => TextParagraph($"{text} #{i}")).ToArray());
 
-    /// <summary>
-    /// Builds a DOCX with N paragraphs, each containing the given text.
-    /// </summary>
-    private static byte[] BuildMultiParagraphDocx(int count, string text)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var body = new Body();
-            for (int i = 0; i < count; i++)
-                body.Append(new W.Paragraph(new W.Run(new W.Text($"{text} #{i + 1}"))));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a DOCX with styled text (bold, italic, font size in half-points).
-    /// </summary>
     private static byte[] BuildStyledDocx(bool bold, bool italic, int fontSize)
     {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var runProps = new W.RunProperties();
-            if (bold) runProps.Append(new W.Bold());
-            if (italic) runProps.Append(new W.Italic());
-            runProps.Append(new W.FontSize { Val = (fontSize * 2).ToString() }); // half-points
-
-            mainPart.Document = new Document(
-                new Body(
-                    new W.Paragraph(
-                        new W.Run(runProps, new W.Text("Styled Text")))));
-        }
-        return ms.ToArray();
+        var runProps = new W.RunProperties();
+        if (bold) runProps.Append(new W.Bold());
+        if (italic) runProps.Append(new W.Italic());
+        runProps.Append(new W.FontSize { Val = (fontSize * 2).ToString() });
+        return Create(new W.Paragraph(new W.Run(runProps, new W.Text("Styled Text"))));
     }
 
-    /// <summary>
-    /// Builds a DOCX with a rows×cols table, each cell containing "R{r}C{c}".
-    /// </summary>
-    private static byte[] BuildTableDocx(int rows, int cols)
+    private static W.Table BorderedTable(params IEnumerable<W.TableRow> rows)
     {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var table = new W.Table();
-
-            // Table properties with borders
-            var tblPr = new W.TableProperties(
-                new W.TableBorders(
-                    new W.TopBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.BottomBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.LeftBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.RightBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideVerticalBorder { Val = BorderValues.Single, Size = 4 }));
-            table.Append(tblPr);
-
-            for (int r = 1; r <= rows; r++)
-            {
-                var row = new W.TableRow();
-                for (int c = 1; c <= cols; c++)
-                {
-                    var cell = new W.TableCell(
-                        new W.Paragraph(
-                            new W.Run(new W.Text($"R{r}C{c}"))));
-                    row.Append(cell);
-                }
-                table.Append(row);
-            }
-
-            mainPart.Document = new Document(new Body(table));
-        }
-        return ms.ToArray();
+        var table = new W.Table(new W.TableProperties(
+            new W.TableBorders(
+                new W.TopBorder { Val = BorderValues.Single, Size = 4 },
+                new W.BottomBorder { Val = BorderValues.Single, Size = 4 },
+                new W.LeftBorder { Val = BorderValues.Single, Size = 4 },
+                new W.RightBorder { Val = BorderValues.Single, Size = 4 },
+                new W.InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
+                new W.InsideVerticalBorder { Val = BorderValues.Single, Size = 4 })));
+        table.Append(rows);
+        return table;
     }
 
-    /// <summary>
-    /// Builds a DOCX with a 3×2 table where the first row has shading and bold text.
-    /// </summary>
+    private static W.TableRow TextRow(int cols, Func<int, string> text) =>
+        new(Enumerable.Range(1, cols).Select(c => new W.TableCell(TextParagraph(text(c)))));
+
+    private static byte[] BuildTableDocx(int rows, int cols) =>
+        Create(BorderedTable(Enumerable.Range(1, rows).Select(r => TextRow(cols, c => $"R{r}C{c}"))));
+
     private static byte[] BuildStyledTableDocx()
     {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var table = new W.Table();
-
-            var tblPr = new W.TableProperties(
-                new W.TableBorders(
-                    new W.TopBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.BottomBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.LeftBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.RightBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideVerticalBorder { Val = BorderValues.Single, Size = 4 }));
-            table.Append(tblPr);
-
-            // Header row with shading
-            var headerRow = new W.TableRow();
-            for (int c = 1; c <= 3; c++)
-            {
-                var cellProps = new W.TableCellProperties(
-                    new W.Shading { Val = ShadingPatternValues.Clear, Fill = "4472C4" });
-                var runProps = new W.RunProperties(new W.Bold(), new W.Color { Val = "FFFFFF" });
-                var cell = new W.TableCell(cellProps,
-                    new W.Paragraph(
-                        new W.Run(runProps, new W.Text($"Header{c}"))));
-                headerRow.Append(cell);
-            }
-            table.Append(headerRow);
-
-            // Data rows
-            for (int r = 2; r <= 3; r++)
-            {
-                var row = new W.TableRow();
-                for (int c = 1; c <= 3; c++)
-                    row.Append(new W.TableCell(
-                        new W.Paragraph(new W.Run(new W.Text($"Data{r}{c}")))));
-                table.Append(row);
-            }
-
-            mainPart.Document = new Document(new Body(table));
-        }
-        return ms.ToArray();
+        var header = new W.TableRow(Enumerable.Range(1, 3).Select(c => new W.TableCell(
+            new W.TableCellProperties(new W.Shading { Val = ShadingPatternValues.Clear, Fill = "4472C4" }),
+            new W.Paragraph(new W.Run(
+                new W.RunProperties(new W.Bold(), new W.Color { Val = "FFFFFF" }), new W.Text($"Header{c}"))))));
+        return Create(BorderedTable(header, TextRow(3, c => $"Data2{c}"), TextRow(3, c => $"Data3{c}")));
     }
 
-    /// <summary>
-    /// Builds a DOCX with landscape orientation (US Letter rotated).
-    /// </summary>
-    private static byte[] BuildLandscapeDocx()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+    private static byte[] BuildLandscapeDocx() => Create(
+        TextParagraph("Landscape document"),
+        new W.SectionProperties(
+            new W.PageSize { Width = 15840, Height = 12240, Orient = PageOrientationValues.Landscape },
+            new W.PageMargin { Top = 720, Bottom = 720, Left = 720, Right = 720 }));
+
+    private static byte[] BuildTableWithFooterDocx() => Create(
+        main => main.AddNewPart<FooterPart>("rIdFooter").Footer = new Footer(TextParagraph("FooterText Here")),
+        BorderedTable(Enumerable.Range(1, 5).Select(r => TextRow(3, c => $"Cell R{r}C{c}"))),
+        new W.SectionProperties(
+            new W.FooterReference { Type = HeaderFooterValues.Default, Id = "rIdFooter" },
+            new W.PageSize { Width = 12240, Height = 15840 },
+            new W.PageMargin { Top = 1440, Bottom = 1440, Left = 1440, Right = 1440, Footer = 720 }));
+
+    private static byte[] BuildImageWithHyperlinkDocx(string url) => Create(
+        main =>
         {
-            var mainPart = doc.AddMainDocumentPart();
-            // Landscape: width=15840 (11"), height=12240 (8.5"), orient=landscape
-            var sectPr = new W.SectionProperties(
-                new W.PageSize
-                {
-                    Width = 15840,  // 11 inches in twips
-                    Height = 12240, // 8.5 inches in twips
-                    Orient = PageOrientationValues.Landscape
-                },
-                new W.PageMargin
-                {
-                    Top = 720, Bottom = 720,
-                    Left = 720, Right = 720
-                });
-
-            mainPart.Document = new Document(
-                new Body(
-                    new W.Paragraph(
-                        new W.Run(new W.Text("Landscape document"))),
-                    sectPr));
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a DOCX with a 5×3 table and a footer paragraph, with explicit footer distance.
-    /// </summary>
-    private static byte[] BuildTableWithFooterDocx()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-
-            // Create footer part
-            var footerPart = mainPart.AddNewPart<FooterPart>();
-            footerPart.Footer = new Footer(
-                new W.Paragraph(
-                    new W.Run(new W.Text("FooterText Here"))));
-
-            var footerRefId = mainPart.GetIdOfPart(footerPart);
-
-            var table = new W.Table();
-            var tblPr = new W.TableProperties(
-                new W.TableBorders(
-                    new W.TopBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.BottomBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.LeftBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.RightBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideHorizontalBorder { Val = BorderValues.Single, Size = 4 },
-                    new W.InsideVerticalBorder { Val = BorderValues.Single, Size = 4 }));
-            table.Append(tblPr);
-
-            for (int r = 1; r <= 5; r++)
-            {
-                var row = new W.TableRow();
-                for (int c = 1; c <= 3; c++)
-                    row.Append(new W.TableCell(
-                        new W.Paragraph(new W.Run(new W.Text($"Cell R{r}C{c}")))));
-                table.Append(row);
-            }
-
-            // Section properties with footer reference and explicit footer margin
-            var sectPr = new W.SectionProperties(
-                new W.FooterReference
-                {
-                    Type = HeaderFooterValues.Default,
-                    Id = footerRefId
-                },
-                new W.PageSize { Width = 12240, Height = 15840 },
-                new W.PageMargin
-                {
-                    Top = 1440, Bottom = 1440,
-                    Left = 1440, Right = 1440,
-                    Footer = 720 // 0.5 inch footer distance
-                });
-
-            mainPart.Document = new Document(
-                new Body(table, sectPr));
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a DOCX with an inline image that has an a:hlinkClick hyperlink in its docPr.
-    /// </summary>
-    private static byte[] BuildImageWithHyperlinkDocx(string url)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-
-            // Create a minimal 1x1 red PNG image
-            var imagePart = mainPart.AddImagePart(ImagePartType.Png);
-            var pngBytes = CreateMinimalPng();
-            using (var imgStream = new MemoryStream(pngBytes))
-                imagePart.FeedData(imgStream);
-            var imageRelId = mainPart.GetIdOfPart(imagePart);
-
-            // Add a hyperlink relationship for the image
-            var hlinkRel = mainPart.AddHyperlinkRelationship(new Uri(url), true);
-
-            // Build the drawing XML with a:hlinkClick in docPr
-            var drawingXml = $@"<w:drawing xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""
-                xmlns:wp=""http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""
-                xmlns:a=""http://schemas.openxmlformats.org/drawingml/2006/main""
-                xmlns:pic=""http://schemas.openxmlformats.org/drawingml/2006/picture""
-                xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"">
+            main.AddImagePart(ImagePartType.Png, "rIdImage").FeedData(new MemoryStream(TestImages.OnePixelPng));
+            main.AddHyperlinkRelationship(new Uri(url), true, "rIdLink");
+        },
+        new W.Paragraph(new W.Run(new W.Drawing($@"<w:drawing {DrawingNamespaces}>
                 <wp:inline distT=""0"" distB=""0"" distL=""0"" distR=""0"">
                     <wp:extent cx=""914400"" cy=""914400"" />
                     <wp:docPr id=""1"" name=""TestImage"">
-                        <a:hlinkClick r:id=""{hlinkRel.Id}"" />
+                        <a:hlinkClick r:id=""rIdLink"" />
                     </wp:docPr>
                     <wp:cNvGraphicFramePr>
                         <a:graphicFrameLocks noChangeAspect=""1"" />
                     </wp:cNvGraphicFramePr>
-                    <a:graphic>
-                        <a:graphicData uri=""http://schemas.openxmlformats.org/drawingml/2006/picture"">
-                            <pic:pic>
-                                <pic:nvPicPr>
-                                    <pic:cNvPr id=""1"" name=""TestImage"" />
-                                    <pic:cNvPicPr />
-                                </pic:nvPicPr>
-                                <pic:blipFill>
-                                    <a:blip r:embed=""{imageRelId}"" />
-                                    <a:stretch><a:fillRect /></a:stretch>
-                                </pic:blipFill>
-                                <pic:spPr>
-                                    <a:xfrm>
-                                        <a:off x=""0"" y=""0"" />
-                                        <a:ext cx=""914400"" cy=""914400"" />
-                                    </a:xfrm>
-                                    <a:prstGeom prst=""rect""><a:avLst /></a:prstGeom>
-                                </pic:spPr>
-                            </pic:pic>
-                        </a:graphicData>
-                    </a:graphic>
+                    {PictureGraphic("TestImage", 914400, 914400)}
                 </wp:inline>
-            </w:drawing>";
+            </w:drawing>"))),
+        new W.SectionProperties(
+            new W.PageSize { Width = 12240, Height = 15840 },
+            new W.PageMargin { Top = 1440, Bottom = 1440, Left = 1440, Right = 1440 }));
 
-            var drawing = new W.Drawing(drawingXml);
-
-            var body = new Body(
-                new W.Paragraph(new W.Run(drawing)),
-                new W.SectionProperties(
-                    new W.PageSize { Width = 12240, Height = 15840 },
-                    new W.PageMargin { Top = 1440, Bottom = 1440, Left = 1440, Right = 1440 }));
-
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
-
-    private static byte[] CreateMinimalPng() => Convert.FromBase64String(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
-
-    /// <summary>
-    /// Builds a DOCX with a full-page anchor image in the header (not behindDoc).
-    /// This simulates a common Word pattern where a decorative background is placed
-    /// in the header as a large wrapNone anchor image.
-    /// </summary>
-    private static byte[] BuildDocxWithFullPageHeaderImage()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
+    private static byte[] BuildDocxWithFullPageHeaderImage() => Create(
+        main =>
         {
-            var mainPart = doc.AddMainDocumentPart();
-
-            // Create header with a full-page anchor image
-            var headerPart = mainPart.AddNewPart<HeaderPart>();
-            var headerImagePart = headerPart.AddImagePart(ImagePartType.Png);
-            var pngBytes = CreateMinimalPng();
-            using (var imgStream = new MemoryStream(pngBytes))
-                headerImagePart.FeedData(imgStream);
-            var headerImgRelId = headerPart.GetIdOfPart(headerImagePart);
-
-            // Full-page image: 7772400 EMU wide x 10058400 EMU tall (Letter size)
-            var headerDrawingXml = $@"<w:drawing xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""
-                xmlns:wp=""http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""
-                xmlns:a=""http://schemas.openxmlformats.org/drawingml/2006/main""
-                xmlns:pic=""http://schemas.openxmlformats.org/drawingml/2006/picture""
-                xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"">
+            var header = main.AddNewPart<HeaderPart>("rIdHeader");
+            header.AddImagePart(ImagePartType.Png, "rIdImage").FeedData(new MemoryStream(TestImages.OnePixelPng));
+            header.Header = new Header(new W.Paragraph(new W.Run(new W.Drawing($@"<w:drawing {DrawingNamespaces}>
                 <wp:anchor distT=""0"" distB=""0"" distL=""0"" distR=""0""
                     simplePos=""0"" relativeHeight=""0"" behindDoc=""0""
                     locked=""0"" layoutInCell=""1"" allowOverlap=""1"">
@@ -795,206 +532,99 @@ public class DocxConverterIntegrationTests : IDisposable
                     <wp:wrapNone />
                     <wp:docPr id=""1"" name=""BgImage"" />
                     <wp:cNvGraphicFramePr />
-                    <a:graphic>
+                    {PictureGraphic("BgImage", 7772400, 10058400)}
+                </wp:anchor>
+            </w:drawing>"))));
+        },
+        TextParagraph("Body content here"),
+        new W.SectionProperties(
+            new W.HeaderReference { Type = HeaderFooterValues.Default, Id = "rIdHeader" },
+            new W.PageSize { Width = 12240, Height = 15840 },
+            new W.PageMargin { Top = 1440, Bottom = 1440, Left = 1440, Right = 1440, Header = 720 }));
+
+    private const string DrawingNamespaces =
+        @"xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main""
+                xmlns:wp=""http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""
+                xmlns:a=""http://schemas.openxmlformats.org/drawingml/2006/main""
+                xmlns:pic=""http://schemas.openxmlformats.org/drawingml/2006/picture""
+                xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships""";
+
+    private static string PictureGraphic(string name, long width, long height) => $@"<a:graphic>
                         <a:graphicData uri=""http://schemas.openxmlformats.org/drawingml/2006/picture"">
                             <pic:pic>
                                 <pic:nvPicPr>
-                                    <pic:cNvPr id=""1"" name=""BgImage"" />
+                                    <pic:cNvPr id=""1"" name=""{name}"" />
                                     <pic:cNvPicPr />
                                 </pic:nvPicPr>
                                 <pic:blipFill>
-                                    <a:blip r:embed=""{headerImgRelId}"" />
+                                    <a:blip r:embed=""rIdImage"" />
                                     <a:stretch><a:fillRect /></a:stretch>
                                 </pic:blipFill>
                                 <pic:spPr>
                                     <a:xfrm>
                                         <a:off x=""0"" y=""0"" />
-                                        <a:ext cx=""7772400"" cy=""10058400"" />
+                                        <a:ext cx=""{width}"" cy=""{height}"" />
                                     </a:xfrm>
                                     <a:prstGeom prst=""rect""><a:avLst /></a:prstGeom>
                                 </pic:spPr>
                             </pic:pic>
                         </a:graphicData>
-                    </a:graphic>
-                </wp:anchor>
-            </w:drawing>";
+                    </a:graphic>";
 
-            headerPart.Header = new Header(
-                new W.Paragraph(new W.Run(new W.Drawing(headerDrawingXml))));
+    private static byte[] BuildDocxWithSdtRunInParagraph(string directText, string sdtText) => Create(
+        new W.Paragraph(
+            new W.Run(new W.Text(directText) { Space = SpaceProcessingModeValues.Preserve }),
+            new W.SdtRun(
+                new W.SdtProperties(),
+                new W.SdtContentRun(
+                    new W.Run(new W.Text(sdtText) { Space = SpaceProcessingModeValues.Preserve })))),
+        LetterSection());
 
-            var headerRefId = mainPart.GetIdOfPart(headerPart);
+    private static W.Table TwoColumnTable(W.TableProperties properties, params W.TableCell[] cells) => new(
+        properties,
+        new W.TableGrid(new W.GridColumn { Width = "4000" }, new W.GridColumn { Width = "4000" }),
+        new W.TableRow(cells));
 
-            var body = new Body(
-                new W.Paragraph(new W.Run(new W.Text("Body content here"))),
-                new W.SectionProperties(
-                    new W.HeaderReference { Type = HeaderFooterValues.Default, Id = headerRefId },
-                    new W.PageSize { Width = 12240, Height = 15840 },
-                    new W.PageMargin { Top = 1440, Bottom = 1440, Left = 1440, Right = 1440, Header = 720 }));
+    private static W.TableWidth FullWidth() => new() { Width = "5000", Type = TableWidthUnitValues.Pct };
 
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
+    private static W.SdtBlock SdtParagraph(string text) =>
+        new(new W.SdtProperties(), new W.SdtContentBlock(TextParagraph(text)));
 
-    private static byte[] BuildDocxWithSdtRunInParagraph(string directText, string sdtText)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var body = new Body(
-                new W.Paragraph(
-                    new W.Run(new W.Text(directText) { Space = SpaceProcessingModeValues.Preserve }),
-                    new W.SdtRun(
-                        new W.SdtProperties(),
-                        new W.SdtContentRun(
-                            new W.Run(new W.Text(sdtText) { Space = SpaceProcessingModeValues.Preserve })))),
-                new W.SectionProperties(
-                    new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
+    private static byte[] BuildDocxWithSdtBlockInTableCell(string label, string sdtValue) => Create(
+        TwoColumnTable(new W.TableProperties(FullWidth()),
+            new W.TableCell(TextParagraph(label)),
+            new W.TableCell(SdtParagraph(sdtValue))),
+        LetterSection());
 
-    private static byte[] BuildDocxWithSdtBlockInTableCell(string label, string sdtValue)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            // Cell 0: direct paragraph, Cell 1: SdtBlock wrapping a paragraph
-            var row = new W.TableRow(
-                new W.TableCell(
-                    new W.Paragraph(new W.Run(new W.Text(label)))),
-                new W.TableCell(
-                    new W.SdtBlock(
-                        new W.SdtProperties(),
-                        new W.SdtContentBlock(
-                            new W.Paragraph(new W.Run(new W.Text(sdtValue)))))));
-            var table = new W.Table(
-                new W.TableProperties(new W.TableWidth { Width = "5000", Type = TableWidthUnitValues.Pct }),
-                new W.TableGrid(new W.GridColumn { Width = "4000" }, new W.GridColumn { Width = "4000" }),
-                row);
-            var body = new Body(table,
-                new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
+    private static byte[] BuildDocxWithSdtRunInTableCell(string label, string sdtValue) => Create(
+        TwoColumnTable(new W.TableProperties(FullWidth()),
+            new W.TableCell(TextParagraph(label)),
+            new W.TableCell(new W.Paragraph(new W.SdtRun(
+                new W.SdtProperties(),
+                new W.SdtContentRun(new W.Run(new W.Text(sdtValue))))))),
+        LetterSection());
 
-    private static byte[] BuildDocxWithSdtRunInTableCell(string label, string sdtValue)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            // Cell 0: direct run, Cell 1: paragraph with SdtRun
-            var row = new W.TableRow(
-                new W.TableCell(
-                    new W.Paragraph(new W.Run(new W.Text(label)))),
-                new W.TableCell(
-                    new W.Paragraph(
-                        new W.SdtRun(
-                            new W.SdtProperties(),
-                            new W.SdtContentRun(
-                                new W.Run(new W.Text(sdtValue)))))));
-            var table = new W.Table(
-                new W.TableProperties(new W.TableWidth { Width = "5000", Type = TableWidthUnitValues.Pct }),
-                new W.TableGrid(new W.GridColumn { Width = "4000" }, new W.GridColumn { Width = "4000" }),
-                row);
-            var body = new Body(table,
-                new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
+    private static byte[] BuildDocxWithSdtRunBold(string sdtText) => Create(
+        new W.Paragraph(new W.SdtRun(
+            new W.SdtProperties(),
+            new W.SdtContentRun(new W.Run(new W.RunProperties(new W.Bold()), new W.Text(sdtText))))),
+        LetterSection());
 
-    private static byte[] BuildDocxWithSdtRunBold(string sdtText)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var body = new Body(
-                new W.Paragraph(
-                    new W.SdtRun(
-                        new W.SdtProperties(),
-                        new W.SdtContentRun(
-                            new W.Run(
-                                new W.RunProperties(new W.Bold()),
-                                new W.Text(sdtText))))),
-                new W.SectionProperties(
-                    new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
+    private static byte[] BuildDocxWithConditionalBoldOverride(string notBoldText, string styledBoldText) => Create(
+        main => main.AddNewPart<StyleDefinitionsPart>().Styles = new W.Styles(
+            new W.Style(
+                new W.StyleName { Val = "BoldFirstCol" },
+                new W.TableStyleProperties(new W.RunPropertiesBaseStyle(new W.Bold())) { Type = TableStyleOverrideValues.FirstColumn })
+            { Type = StyleValues.Table, StyleId = "BoldFirstCol" }),
+        TwoColumnTable(
+            new W.TableProperties(new W.TableStyle { Val = "BoldFirstCol" }, FullWidth(), new W.TableLook { FirstColumn = true }),
+            new W.TableCell(
+                new W.TableCellProperties(new W.ConditionalFormatStyle { FirstColumn = true }),
+                new W.Paragraph(new W.Run(new W.RunProperties(new W.Bold { Val = false }), new W.Text(notBoldText)))),
+            new W.TableCell(
+                new W.Paragraph(new W.Run(new W.RunProperties(new W.Bold()), new W.Text(styledBoldText))))),
+        LetterSection());
 
-    private static byte[] BuildDocxWithConditionalBoldOverride(string notBoldText, string styledBoldText)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-
-            // Create a table style that applies bold via conditional formatting for first column
-            var stylesPart = mainPart.AddNewPart<StyleDefinitionsPart>();
-            var styles = new W.Styles(
-                new W.Style(
-                    new W.StyleName { Val = "BoldFirstCol" },
-                    new W.TableStyleProperties(
-                        new W.RunPropertiesBaseStyle(new W.Bold())
-                    ) { Type = TableStyleOverrideValues.FirstColumn }
-                ) { Type = StyleValues.Table, StyleId = "BoldFirstCol" });
-            stylesPart.Styles = styles;
-
-            // Row with cnfStyle firstColumn on cell 0
-            var cell0 = new W.TableCell(
-                new W.TableCellProperties(
-                    new W.ConditionalFormatStyle { FirstColumn = true }),
-                new W.Paragraph(
-                    new W.Run(
-                        new W.RunProperties(new W.Bold { Val = false }),
-                        new W.Text(notBoldText))));
-            var cell1 = new W.TableCell(
-                new W.Paragraph(
-                    new W.Run(
-                        new W.RunProperties(new W.Bold()),
-                        new W.Text(styledBoldText))));
-            var row = new W.TableRow(cell0, cell1);
-            var table = new W.Table(
-                new W.TableProperties(
-                    new W.TableStyle { Val = "BoldFirstCol" },
-                    new W.TableWidth { Width = "5000", Type = TableWidthUnitValues.Pct },
-                    new W.TableLook { FirstColumn = true }),
-                new W.TableGrid(new W.GridColumn { Width = "4000" }, new W.GridColumn { Width = "4000" }),
-                row);
-            var body = new Body(table,
-                new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
-
-    private static byte[] BuildDocxWithSdtBlockInBody(string normalText, string sdtText)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document, true))
-        {
-            var mainPart = doc.AddMainDocumentPart();
-            var body = new Body(
-                new W.Paragraph(new W.Run(new W.Text(normalText))),
-                new W.SdtBlock(
-                    new W.SdtProperties(),
-                    new W.SdtContentBlock(
-                        new W.Paragraph(new W.Run(new W.Text(sdtText))))),
-                new W.SectionProperties(
-                    new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new Document(body);
-        }
-        return ms.ToArray();
-    }
-
-    #endregion
-
+    private static byte[] BuildDocxWithSdtBlockInBody(string normalText, string sdtText) =>
+        Create(TextParagraph(normalText), SdtParagraph(sdtText), LetterSection());
 }

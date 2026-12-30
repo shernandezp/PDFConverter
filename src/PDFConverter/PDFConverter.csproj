@@ -7,7 +7,7 @@
 
     <!-- Package metadata for NuGet -->
     <PackageId>DocxXlsx.PDFConverter</PackageId>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Authors>shernandezp</Authors>
     <Company>shernandezp</Company>
     <Product>PDFConverter</Product>
