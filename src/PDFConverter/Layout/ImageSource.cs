@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using SkiaSharp;
 
@@ -19,22 +20,21 @@ internal sealed class ImageSource : IDisposable
         _cropBottom = cropBottom;
     }
 
-    public static ImageSource? Create(byte[]? bytes, int cropLeft = 0, int cropTop = 0, int cropRight = 0, int cropBottom = 0)
+    public static ImageSource Create(byte[] bytes, int cropLeft = 0, int cropTop = 0, int cropRight = 0, int cropBottom = 0)
     {
-        if (bytes == null || bytes.Length == 0) return null;
         const double whole = Units.ThousandthsOfPercentPerWhole;
         return new ImageSource(bytes, Fraction(cropLeft / whole), Fraction(cropTop / whole),
             Fraction(cropRight / whole), Fraction(cropBottom / whole));
     }
 
-    static double Fraction(double value) => Math.Clamp(value, 0, 0.99);
+    static double Fraction(double value) => Math.Clamp(value, -1, 0.99);
 
     public static string KeyFor(byte[] bytes, int cropLeft, int cropTop, int cropRight, int cropBottom)
     {
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
         return cropLeft == 0 && cropTop == 0 && cropRight == 0 && cropBottom == 0
             ? hash
-            : $"{hash}:{cropLeft},{cropTop},{cropRight},{cropBottom}";
+            : string.Create(CultureInfo.InvariantCulture, $"{hash}:{cropLeft},{cropTop},{cropRight},{cropBottom}");
     }
 
     public SKImage? Image
@@ -71,20 +71,12 @@ internal sealed class ImageSource : IDisposable
         var rect = SourceRect;
         var pixelWidth = rect?.Width ?? image.Width;
         var pixelHeight = rect?.Height ?? image.Height;
-        return pixelWidth <= 0 ? width : width * pixelHeight / pixelWidth;
+        return width * pixelHeight / pixelWidth;
     }
 
     static SKImage? Decode(byte[] bytes)
     {
-        try
-        {
-            var image = SKImage.FromEncodedData(bytes);
-            if (image != null) return image;
-        }
-        catch (Exception ex)
-        {
-            OpenXmlHelpers.ImageLoadLogger?.Invoke($"Image decoding failed: {ex.Message}");
-        }
+        if (SKImage.FromEncodedData(bytes) is { } image) return image;
 
         var extension = ConverterExtensions.DetectImageExtension(bytes);
         if (extension == ".tif" && TiffDecoder.Decode(bytes) is { } tiff)
@@ -122,9 +114,7 @@ internal sealed class ImageStore : IDisposable
         var key = ImageSource.KeyFor(bytes, cropLeft, cropTop, cropRight, cropBottom);
         if (_byKey.TryGetValue(key, out var existing)) return existing;
 
-        var source = ImageSource.Create(bytes, cropLeft, cropTop, cropRight, cropBottom);
-        if (source != null) _byKey[key] = source;
-        return source;
+        return _byKey[key] = ImageSource.Create(bytes, cropLeft, cropTop, cropRight, cropBottom);
     }
 
     public void Dispose()

@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Text;
-using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace PDFConverter;
 
@@ -27,17 +26,11 @@ internal static class ConverterExtensions
         return result.ToString();
     }
 
-    internal static string GetParagraphText(W.Paragraph? p)
+    internal static byte[] ReadToEnd(this Stream source)
     {
-        if (p == null) return string.Empty;
-        var sb = new StringBuilder();
-        foreach (var node in p.Descendants())
-        {
-            if (node is W.Text t) sb.Append(t.Text);
-            else if (node is W.TabChar) sb.Append('\t');
-            else if (node is W.Break) sb.Append('\n');
-        }
-        return sb.ToString();
+        using var buffer = new MemoryStream();
+        source.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     // Skia decodes PNG, JPEG, GIF, BMP and WEBP itself; TIFF and Windows metafiles need GDI+.
@@ -58,7 +51,8 @@ internal static class ConverterExtensions
             converted.Save(output, ImageFormat.Png);
             return output.ToArray();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException
+            or PlatformNotSupportedException or TypeInitializationException or DllNotFoundException)
         {
             OpenXmlHelpers.ImageLoadLogger?.Invoke(
                 $"Could not re-encode {DetectImageExtension(bytes)} image: {ex.Message}");
@@ -73,7 +67,7 @@ internal static class ConverterExtensions
         if (StartsWith(bytes, 0x47, 0x49, 0x46)) return ".gif";
         if (StartsWith(bytes, 0x42, 0x4D)) return ".bmp";
         if (StartsWith(bytes, 0x49, 0x49, 0x2A, 0x00) || StartsWith(bytes, 0x4D, 0x4D, 0x00, 0x2A)) return ".tif";
-        if (StartsWith(bytes, 0xD7, 0xCD, 0xC6, 0x9A)) return ".wmf";
+        if (StartsWith(bytes, 0xD7, 0xCD, 0xC6, 0x9A) || IsStandardMetafile(bytes)) return ".wmf";
         if (IsEnhancedMetafile(bytes)) return ".emf";
         return ".png";
     }
@@ -82,6 +76,9 @@ internal static class ConverterExtensions
         StartsWith(bytes, 0x01, 0x00, 0x00, 0x00)
         && bytes.Length >= 44
         && bytes[40] == 0x20 && bytes[41] == 0x45 && bytes[42] == 0x4D && bytes[43] == 0x46;
+
+    static bool IsStandardMetafile(byte[] bytes) =>
+        bytes is [1 or 2, 0, 9, 0, 0, 1 or 3, ..] && bytes.Length >= 18;
 
     static bool StartsWith(byte[] bytes, params byte[] signature)
     {

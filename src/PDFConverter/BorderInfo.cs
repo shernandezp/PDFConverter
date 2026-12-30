@@ -12,11 +12,7 @@ internal sealed record BorderInfo(
     string? LeftStyle,
     double RightWidth,
     string? RightColor,
-    string? RightStyle,
-    double PaddingTop = 0,
-    double PaddingBottom = 0,
-    double PaddingLeft = 0,
-    double PaddingRight = 0)
+    string? RightStyle)
 {
     public static BorderInfo Empty { get; } = new(0, null, null, 0, null, null, 0, null, null, 0, null, null);
 }

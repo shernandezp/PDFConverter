@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- `ConversionOptions`, accepted by a new overload of every conversion method: a `Warning` callback for content that is left out or approximated, a fixed `Timestamp` for reproducible output, and `MinimumScale`, `AutoLandscape` and `SplitWideSheets` for wide sheets
+- XLSX: print setup — print area, repeated title rows and columns, manual page breaks, scaling and fit to page, centring, gridlines, more paper sizes, and headers and footers with their codes and pictures
+- XLSX: conditional formatting that depends on cell values (colour scales, data bars, icon sets and the value rules)
+- XLSX: formatted runs, underline, strike-through and hyperlinks in cells; shrink-to-fit and indent; shapes with text, and picture cropping
+- Charts in DOCX and XLSX, chart sheets included: column, bar, line, area, scatter, pie and doughnut
+- DOCX: text boxes and rectangles placed at a set position, tables inside table cells, list numbers in cells, headers and footers, pictures stored as VML, and a page break in the middle of a paragraph
+- Fonts that Office downloads on demand, such as Aptos, are found on Windows without being installed
+
+### Changed
+- XLSX: sizes and positions follow what Excel prints — column widths, row heights, borders, cell padding, pictures at their anchors — and a sheet is printed from A1 at the left margin
+- XLSX: a sheet wider than the page is zoomed out to fit instead of having its columns narrowed; `SplitWideSheets` carries the extra columns to further pages as Excel does
+- XLSX: a number too wide for its cell shows as Excel shows it, and text in a row of fixed height is clipped
+- XLSX: page margins are used as stated; margins under 0.2 in were raised to 0.2 in
+- DOCX: styles, tables, lists, tab stops and paragraph spacing follow Word's rules more closely, in the body and in headers and footers alike
+- DOCX: a first-page header or footer is used only when the section turns it on (`titlePg`), and even-page ones only when the document does
+- DOCX: kerning and ligatures are applied only where the document asks for them, and a justified line may narrow its spaces to take one more word, as Word does
+- DOCX: page numbers inside table cells and text boxes are those of the page they land on
+- The output file is created only after the document has been read and laid out, so a failed conversion leaves an existing file as it was
+- `MinimumScale` must be greater than 0 and at most 1
+- `FontUtils` is no longer public; register fonts through `OpenXmlHelpers`
+
+### Fixed
+- XLSX: hidden rows and columns, hidden values and zeros, formulas without a saved result and phonetic text were printed
+- XLSX: number formats (elapsed time, conditions, fractions, fractional seconds) and dates in 1904 workbooks or before March 1900 printed wrong text
+- XLSX: borders ran through merged cells; shapes, lines and pictures were misplaced or dropped at page breaks and print-area edges
+- DOCX: pictures in table cells took room in the text, two pictures in one run were drawn twice, and tabs, line breaks and fields inside a hyperlink were dropped
+- Charts: trailing categories, label alignment, crowded labels and date labels in 1904 workbooks
+- The spaces between words were not written to the PDF, so copying or searching text could join words
+- Images and fonts: 16-bit TIFF decoding, WMF detection, and a fallback font reused for the wrong weight or slant
+- The PDF creation date was written at the wrong instant when a `Timestamp` with another offset was given
+
+## [0.4.1] - 2026-12-27
+
+### Fixed
+- XLSX: a rectangle shape with no height was drawn as a box one row tall, and one with no width was not drawn; both are drawn as a line
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

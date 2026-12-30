@@ -1,6 +1,6 @@
-using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using Xunit;
+using static PDFConverter.Tests.TestDocx;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 using DW = DocumentFormat.OpenXml.Drawing.Wordprocessing;
 using A = DocumentFormat.OpenXml.Drawing;
@@ -15,77 +15,48 @@ public class WordFormattingRegressionTests
         new W.StyleRunProperties(new W.Bold()))
     { StyleId = id, Type = W.StyleValues.Paragraph };
 
-    static (WordprocessingDocument Document, MemoryStream Stream) NewDocument(params W.Style[] styles)
-    {
-        var stream = new MemoryStream();
-        var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
-        var mainPart = document.AddMainDocumentPart();
-        mainPart.Document = new W.Document(new W.Body());
-
-        if (styles.Length > 0)
-        {
-            var stylePart = mainPart.AddNewPart<StyleDefinitionsPart>();
-            var definitions = new W.Styles();
-            foreach (var style in styles) definitions.AppendChild(style);
-            stylePart.Styles = definitions;
-        }
-        return (document, stream);
-    }
-
     [Fact]
     public void ResolveRunFormatting_ExplicitBoldOff_OverridesBoldStyle()
     {
-        var (document, stream) = NewDocument(BoldStyle("Strong"));
-        using (stream)
-        using (document)
-        {
-            var paragraph = new W.Paragraph(
-                new W.ParagraphProperties(new W.ParagraphStyleId { Val = "Strong" }));
-            var run = new W.Run(new W.RunProperties(new W.Bold { Val = false }), new W.Text("plain"));
-            paragraph.AppendChild(run);
+        using var document = OpenEmpty(new W.Styles(BoldStyle("Strong")));
+        var paragraph = new W.Paragraph(
+            new W.ParagraphProperties(new W.ParagraphStyleId { Val = "Strong" }));
+        var run = new W.Run(new W.RunProperties(new W.Bold { Val = false }), new W.Text("plain"));
+        paragraph.AppendChild(run);
 
-            var format = WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph);
+        var format = WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph);
 
-            Assert.False(format.Bold);
-        }
+        Assert.False(format.Bold);
     }
 
     [Fact]
     public void ResolveRunFormatting_StyleBold_AppliesWhenRunIsSilent()
     {
-        var (document, stream) = NewDocument(BoldStyle("Strong"));
-        using (stream)
-        using (document)
-        {
-            var paragraph = new W.Paragraph(
-                new W.ParagraphProperties(new W.ParagraphStyleId { Val = "Strong" }));
-            var run = new W.Run(new W.Text("bold"));
-            paragraph.AppendChild(run);
+        using var document = OpenEmpty(new W.Styles(BoldStyle("Strong")));
+        var paragraph = new W.Paragraph(
+            new W.ParagraphProperties(new W.ParagraphStyleId { Val = "Strong" }));
+        var run = new W.Run(new W.Text("bold"));
+        paragraph.AppendChild(run);
 
-            Assert.True(WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph).Bold);
-        }
+        Assert.True(WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph).Bold);
     }
 
     [Fact]
     public void ResolveRunFormatting_ReadsSuperscriptAndCaps()
     {
-        var (document, stream) = NewDocument();
-        using (stream)
-        using (document)
-        {
-            var run = new W.Run(
-                new W.RunProperties(
-                    new W.VerticalTextAlignment { Val = W.VerticalPositionValues.Superscript },
-                    new W.Caps()),
-                new W.Text("ref"));
-            var paragraph = new W.Paragraph(run);
+        using var document = OpenEmpty();
+        var run = new W.Run(
+            new W.RunProperties(
+                new W.VerticalTextAlignment { Val = W.VerticalPositionValues.Superscript },
+                new W.Caps()),
+            new W.Text("ref"));
+        var paragraph = new W.Paragraph(run);
 
-            var format = WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph);
+        var format = WordHelpers.ResolveRunFormatting(document.MainDocumentPart, run, paragraph);
 
-            Assert.Equal(RunVerticalAlignment.Superscript, format.VerticalAlignment);
-            Assert.True(format.AllCaps);
-            Assert.Equal("REF", format.TransformText("ref"));
-        }
+        Assert.Equal(RunVerticalAlignment.Superscript, format.VerticalAlignment);
+        Assert.True(format.AllCaps);
+        Assert.Equal("REF", format.TransformText("ref"));
     }
 
     [Fact]
@@ -127,22 +98,9 @@ public class WordFormattingRegressionTests
     }
 
     [Fact]
-    public void GetParagraphFormatting_ReadsPageBreakBeforeAndShading()
-    {
-        var pPr = new W.ParagraphProperties(
-            new W.PageBreakBefore(),
-            new W.Shading { Fill = "FFFF00" });
-
-        var format = WordHelpers.GetParagraphFormatting(pPr);
-
-        Assert.True(format.PageBreakBefore);
-        Assert.Equal("FFFF00", format.ShadingColor);
-    }
-
-    [Fact]
     public void DocxToPdfBytes_PageField_RendersThePageNumber()
     {
-        var texts = ExtractTexts(Converters.DocxToPdfBytes(BuildDocumentWithFooterPageField()));
+        var texts = PdfProbe.Words(Converters.DocxToPdfBytes(BuildDocumentWithFooterPageField()));
 
         Assert.Contains("1", texts);
     }
@@ -199,40 +157,24 @@ public class WordFormattingRegressionTests
     [Fact]
     public void DocxToPdfBytes_ImageExtent_OverridesTheFilesAspectRatio()
     {
-        var placements = ExtractImagePlacements(Converters.DocxToPdfBytes(BuildDocumentWithStretchedImage()));
+        var image = Assert.Single(PdfProbe.Images(Converters.DocxToPdfBytes(BuildDocumentWithStretchedImage())));
 
-        var (width, height) = Assert.Single(placements);
+        var (width, height) = (image.Width, image.Height);
         Assert.Equal(144.0, width, 1);
         Assert.Equal(36.0, height, 1);
     }
 
-    static byte[] BuildDocumentWithEmptyParagraphs(int count)
-    {
-        using var ms = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = document.AddMainDocumentPart();
-            var body = new W.Body();
-            for (var i = 0; i < count; i++) body.AppendChild(new W.Paragraph());
-            body.AppendChild(new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 }));
-            mainPart.Document = new W.Document(body);
-        }
-        return ms.ToArray();
-    }
+    static byte[] BuildDocumentWithEmptyParagraphs(int count) =>
+        Create([.. Enumerable.Range(0, count).Select(_ => new W.Paragraph()), LetterSection()]);
 
     static byte[] BuildDocumentWithStretchedImage()
     {
         const long widthEmu = 1828800;
         const long heightEmu = 457200;
 
-        using var ms = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = document.AddMainDocumentPart();
-            var imagePart = mainPart.AddImagePart(ImagePartType.Png);
-            using (var png = new MemoryStream(SquarePng())) imagePart.FeedData(png);
-
-            var drawing = new W.Drawing(new DW.Inline(
+        return Create(
+            main => main.AddImagePart(ImagePartType.Png, "rIdImage").FeedData(new MemoryStream(TestImages.OnePixelPng)),
+            new W.Paragraph(new W.Run(new W.Drawing(new DW.Inline(
                 new DW.Extent { Cx = widthEmu, Cy = heightEmu },
                 new DW.DocProperties { Id = 1, Name = "square" },
                 new A.Graphic(new A.GraphicData(
@@ -241,91 +183,49 @@ public class WordFormattingRegressionTests
                             new PIC.NonVisualDrawingProperties { Id = 0, Name = "square" },
                             new PIC.NonVisualPictureDrawingProperties()),
                         new PIC.BlipFill(
-                            new A.Blip { Embed = mainPart.GetIdOfPart(imagePart) },
+                            new A.Blip { Embed = "rIdImage" },
                             new A.Stretch(new A.FillRectangle())),
                         new PIC.ShapeProperties(
                             new A.Transform2D(
                                 new A.Offset { X = 0, Y = 0 },
                                 new A.Extents { Cx = widthEmu, Cy = heightEmu }),
                             new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle })))
-                    { Uri = "http://schemas.openxmlformats.org/drawingml/2006/picture" })));
-
-            mainPart.Document = new W.Document(new W.Body(
-                new W.Paragraph(new W.Run(drawing)),
-                new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 })));
-        }
-        return ms.ToArray();
+                    { Uri = "http://schemas.openxmlformats.org/drawingml/2006/picture" }))))),
+            LetterSection());
     }
-
-    static byte[] SquarePng() => Convert.FromBase64String(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
-
-    static List<(double Width, double Height)> ExtractImagePlacements(byte[] pdfBytes) =>
-        PdfProbe.Images(pdfBytes).Select(image => (image.Width, image.Height)).ToList();
 
     [Fact]
     public void DocDefaults_AsWrittenByWord_AreRead()
     {
-        using var stream = new MemoryStream();
-        using var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
-        var mainPart = document.AddMainDocumentPart();
-        mainPart.Document = new W.Document(new W.Body());
-
-        var stylePart = mainPart.AddNewPart<StyleDefinitionsPart>();
-        stylePart.Styles = new W.Styles(new W.DocDefaults(
+        using var document = OpenEmpty(new W.Styles(new W.DocDefaults(
             new W.RunPropertiesDefault(
                 new W.RunPropertiesBaseStyle(new W.FontSize { Val = "22" })),
             new W.ParagraphPropertiesDefault(
                 new W.ParagraphPropertiesBaseStyle(
-                    new W.SpacingBetweenLines { After = "160" }))));
+                    new W.SpacingBetweenLines { After = "160" })))));
+        var mainPart = document.MainDocumentPart!;
 
         Assert.Equal("22",
-            WordHelpers.GetDocDefaultsRunProperties(mainPart)!.FontSize!.Val!.Value);
+            WordStyleCache.For(mainPart).DocDefaultsRunProperties!.FontSize!.Val!.Value);
         Assert.Equal("160",
-            WordHelpers.GetDocDefaultsParagraphProperties(mainPart)!.SpacingBetweenLines!.After!.Value);
+            WordStyleCache.For(mainPart).DocDefaultsParagraphProperties!.SpacingBetweenLines!.After!.Value);
     }
 
-    static byte[] BuildDocumentWithFooterPageField()
-    {
-        using var ms = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = document.AddMainDocumentPart();
-            var footerPart = mainPart.AddNewPart<FooterPart>();
-            footerPart.Footer = new W.Footer(new W.Paragraph(
-                new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.Begin }),
-                new W.Run(new W.FieldCode(" PAGE ")),
-                new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.Separate }),
-                new W.Run(new W.Text("stale")),
-                new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.End })));
+    static byte[] BuildDocumentWithFooterPageField() => Create(
+        main => main.AddNewPart<FooterPart>("rIdFooter").Footer = new W.Footer(new W.Paragraph(
+            new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.Begin }),
+            new W.Run(new W.FieldCode(" PAGE ")),
+            new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.Separate }),
+            new W.Run(new W.Text("stale")),
+            new W.Run(new W.FieldChar { FieldCharType = W.FieldCharValues.End }))),
+        TextParagraph("body"),
+        new W.SectionProperties(
+            new W.FooterReference { Type = W.HeaderFooterValues.Default, Id = "rIdFooter" },
+            new W.PageSize { Width = 12240, Height = 15840 }));
 
-            mainPart.Document = new W.Document(new W.Body(
-                new W.Paragraph(new W.Run(new W.Text("body"))),
-                new W.SectionProperties(
-                    new W.FooterReference
-                    {
-                        Type = W.HeaderFooterValues.Default,
-                        Id = mainPart.GetIdOfPart(footerPart),
-                    },
-                    new W.PageSize { Width = 12240, Height = 15840 })));
-        }
-        return ms.ToArray();
-    }
-
-    static byte[] BuildDocumentWithPageBreak()
-    {
-        using var ms = new MemoryStream();
-        using (var document = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var mainPart = document.AddMainDocumentPart();
-            mainPart.Document = new W.Document(new W.Body(
-                new W.Paragraph(new W.Run(new W.Text("first"))),
-                new W.Paragraph(new W.Run(new W.Break { Type = W.BreakValues.Page })),
-                new W.Paragraph(new W.Run(new W.Text("second"))),
-                new W.SectionProperties(new W.PageSize { Width = 12240, Height = 15840 })));
-        }
-        return ms.ToArray();
-    }
-
-    static List<string> ExtractTexts(byte[] pdfBytes) => PdfProbe.Words(pdfBytes);
+    static byte[] BuildDocumentWithPageBreak() => Create(
+        TextParagraph("first"),
+        new W.Paragraph(new W.Run(new W.Break { Type = W.BreakValues.Page })),
+        TextParagraph("second"),
+        LetterSection());
 }

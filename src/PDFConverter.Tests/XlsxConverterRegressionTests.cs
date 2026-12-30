@@ -1,7 +1,7 @@
-using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using Xunit;
+using static PDFConverter.Tests.TestWorkbook;
 
 namespace PDFConverter.Tests;
 
@@ -41,82 +41,30 @@ public class XlsxConverterRegressionTests
     [InlineData("0.5", "0.5")]
     public void XlsxToPdfBytes_UnformattedNumbers_UseExcelsGeneralPrecision(string stored, string expected)
     {
-        var texts = ExtractTexts(Converters.XlsxToPdfBytes(BuildNumericSheet(stored)));
+        var texts = PdfProbe.Words(Converters.XlsxToPdfBytes(BuildNumericSheet(stored)));
 
         Assert.Contains(expected, texts);
     }
 
-    static byte[] BuildNumericSheet(string storedValue)
-    {
-        using var ms = new MemoryStream();
-        using (var document = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
+    static byte[] BuildNumericSheet(string storedValue) => Create(
+        [Row(1, new Cell { CellReference = "A1", CellValue = new CellValue(storedValue) })], name: "Sheet1");
+
+    static byte[] BuildSheet(bool landscape) => Create(
+        [TextRow(1, "value")],
+        sheet => sheet.Append(new PageSetup
         {
-            var workbookPart = document.AddWorkbookPart();
-            workbookPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
+            PaperSize = 1,
+            Orientation = landscape ? OrientationValues.Landscape : OrientationValues.Portrait,
+        }),
+        name: "Sheet1");
 
-            var worksheetPart = workbookPart.AddNewPart<WorksheetPart>("rId1");
-            worksheetPart.Worksheet = new Worksheet(new SheetData(
-                new Row(new Cell { CellReference = "A1", CellValue = new CellValue(storedValue) })
-                { RowIndex = 1 }));
-        }
-        return ms.ToArray();
-    }
-
-    static List<string> ExtractTexts(byte[] pdfBytes) => PdfProbe.Words(pdfBytes);
-
-    static byte[] BuildSheet(bool landscape)
+    static byte[] BuildTwoSheetWorkbook(bool secondHidden) => Build(workbookPart =>
     {
-        using var ms = new MemoryStream();
-        using (var document = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var workbookPart = document.AddWorkbookPart();
-            workbookPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
+        var second = new Sheet { Id = "rId2", SheetId = 2, Name = "Sheet2" };
+        if (secondHidden) second.State = SheetStateValues.Hidden;
+        workbookPart.Workbook = new Workbook(new Sheets(new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }, second));
 
-            var worksheetPart = workbookPart.AddNewPart<WorksheetPart>("rId1");
-            worksheetPart.Worksheet = new Worksheet(
-                new SheetData(new Row(new Cell
-                {
-                    CellReference = "A1",
-                    DataType = CellValues.String,
-                    CellValue = new CellValue("value"),
-                })
-                { RowIndex = 1 }),
-                new PageSetup
-                {
-                    PaperSize = 1,
-                    Orientation = landscape ? OrientationValues.Landscape : OrientationValues.Portrait,
-                });
-        }
-        return ms.ToArray();
-    }
-
-    static byte[] BuildTwoSheetWorkbook(bool secondHidden)
-    {
-        using var ms = new MemoryStream();
-        using (var document = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var workbookPart = document.AddWorkbookPart();
-            var second = new Sheet { Id = "rId2", SheetId = 2, Name = "Sheet2" };
-            if (secondHidden) second.State = SheetStateValues.Hidden;
-
-            workbookPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" },
-                second));
-
-            foreach (var id in new[] { "rId1", "rId2" })
-            {
-                var worksheetPart = workbookPart.AddNewPart<WorksheetPart>(id);
-                worksheetPart.Worksheet = new Worksheet(new SheetData(new Row(new Cell
-                {
-                    CellReference = "A1",
-                    DataType = CellValues.String,
-                    CellValue = new CellValue(id),
-                })
-                { RowIndex = 1 }));
-            }
-        }
-        return ms.ToArray();
-    }
+        foreach (var id in new[] { "rId1", "rId2" })
+            workbookPart.AddNewPart<WorksheetPart>(id).Worksheet = new Worksheet(new SheetData(TextRow(1, id)));
+    });
 }

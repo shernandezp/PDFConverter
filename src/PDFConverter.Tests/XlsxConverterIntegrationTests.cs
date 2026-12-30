@@ -1,7 +1,6 @@
-using DocumentFormat.OpenXml;
-using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using Xunit;
+using static PDFConverter.Tests.TestWorkbook;
 
 namespace PDFConverter.Tests;
 
@@ -28,18 +27,6 @@ public class XlsxConverterIntegrationTests : IDisposable
         return path;
     }
 
-
-    private static void AssertValidPdf(byte[] pdfBytes)
-    {
-        Assert.NotNull(pdfBytes);
-        Assert.True(pdfBytes.Length > 100, "PDF too small to be valid");
-        Assert.Equal((byte)'%', pdfBytes[0]);
-        Assert.Equal((byte)'P', pdfBytes[1]);
-        Assert.Equal((byte)'D', pdfBytes[2]);
-        Assert.Equal((byte)'F', pdfBytes[3]);
-    }
-
-
     #region Basic Conversion
 
     /// <summary>
@@ -51,7 +38,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var xlsx = BuildSimpleSheet(3, 3);
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Equal(1, PdfProbe.PageCount(pdfBytes));
     }
 
@@ -79,7 +66,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var xlsx = BuildSimpleSheet(0, 0);
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     #endregion
@@ -97,7 +84,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
         var lines = PdfProbe.Lines(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.True(lines.Count > 0, "Expected border lines in PDF output");
     }
 
@@ -110,7 +97,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var xlsx = BuildFilledSheet();
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     /// <summary>
@@ -123,7 +110,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.Contains(texts, t => t.Content.Contains("Small"));
         Assert.Contains(texts, t => t.Content.Contains("Large"));
     }
@@ -143,7 +130,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         // PDF may split multi-word text into separate fragments
         Assert.Contains(texts, t => t.Content.Contains("Merged"));
     }
@@ -158,7 +145,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
         var texts = PdfProbe.Texts(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         // PDF may split multi-word text into separate fragments
         Assert.Contains(texts, t => t.Content.Contains("Tall"));
     }
@@ -177,7 +164,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
         var images = PdfProbe.Images(pdfBytes);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
         Assert.True(images.Count >= 1,
             $"Expected at least 1 image in PDF, found {images.Count}");
     }
@@ -250,7 +237,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         using var stream = new MemoryStream(xlsx);
         var pdfBytes = Converters.XlsxToPdfBytes(stream);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     /// <summary>
@@ -262,7 +249,7 @@ public class XlsxConverterIntegrationTests : IDisposable
         var xlsx = BuildSimpleSheet(2, 2);
         var pdfBytes = Converters.XlsxToPdfBytes(xlsx);
 
-        AssertValidPdf(pdfBytes);
+        PdfProbe.AssertValid(pdfBytes);
     }
 
     #endregion
@@ -279,389 +266,43 @@ public class XlsxConverterIntegrationTests : IDisposable
 
     #endregion
 
-    #region XLSX Builders
+    private static byte[] BuildSimpleSheet(int rows, int cols) => Create(
+        Enumerable.Range(1, rows).Select(r => TextRow(r, Enumerable.Range(1, cols).Select(c => $"R{r}C{c}").ToArray())),
+        styles: Styles(), name: "Sheet1");
 
-    /// <summary>
-    /// Builds a simple rows×cols spreadsheet with cell values "R{r}C{c}".
-    /// </summary>
-    private static byte[] BuildSimpleSheet(int rows, int cols)
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = CreateMinimalStylesheet();
-
-            var sheetData = new SheetData();
-            for (int r = 1; r <= rows; r++)
-            {
-                var row = new Row { RowIndex = (uint)r };
-                for (int c = 1; c <= cols; c++)
-                {
-                    row.Append(new Cell
-                    {
-                        CellReference = $"{(char)('A' + c - 1)}{r}",
-                        DataType = CellValues.String,
-                        CellValue = new CellValue($"R{r}C{c}")
-                    });
-                }
-                sheetData.Append(row);
-            }
-
-            wsPart.Worksheet = new Worksheet(sheetData);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a 3×3 sheet with all-around borders on every cell.
-    /// </summary>
     private static byte[] BuildBorderedSheet()
     {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(
-                    new Fill(new PatternFill { PatternType = PatternValues.None }),
-                    new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(
-                    new Border(), // 0: no borders
-                    new Border(   // 1: all borders
-                        new LeftBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new RightBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new TopBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new BottomBorder(new Color { Indexed = 64 }) { Style = BorderStyleValues.Thin },
-                        new DiagonalBorder())),
-                new CellFormats(
-                    new CellFormat(),
-                    new CellFormat { BorderId = 1, ApplyBorder = true }));
-
-            var sheetData = new SheetData();
-            for (int r = 1; r <= 3; r++)
-            {
-                var row = new Row { RowIndex = (uint)r };
-                for (int c = 0; c < 3; c++)
-                {
-                    row.Append(new Cell
-                    {
-                        CellReference = $"{(char)('A' + c)}{r}",
-                        DataType = CellValues.String,
-                        CellValue = new CellValue($"B{r}{c}"),
-                        StyleIndex = 1
-                    });
-                }
-                sheetData.Append(row);
-            }
-
-            wsPart.Worksheet = new Worksheet(sheetData);
-        }
-        return ms.ToArray();
+        var thin = BorderStyleValues.Thin;
+        return Create(
+            Enumerable.Range(1, 3).Select(r =>
+                Row(r, Enumerable.Range(0, 3).Select(c => Text($"{(char)('A' + c)}{r}", $"B{r}{c}", 1)).ToArray())),
+            styles: Styles(borders: [Edges(thin, thin, thin, thin)], formats: [new CellFormat { BorderId = 1, ApplyBorder = true }]),
+            name: "Sheet1");
     }
 
-    /// <summary>
-    /// Builds a 2×3 sheet where the first row has a blue background fill.
-    /// </summary>
-    private static byte[] BuildFilledSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
+    private static byte[] BuildFilledSheet() => Create(
+        [Row(1, Text("A1", "Header1", 1), Text("B1", "Header2", 1), Text("C1", "Header3", 1)), TextRow(2, "Data1", "Data2", "Data3")],
+        styles: Styles(
+            fills: [new Fill(new PatternFill(new ForegroundColor { Rgb = "FF4472C4" }) { PatternType = PatternValues.Solid })],
+            formats: [new CellFormat { FillId = 2, ApplyFill = true }]),
+        name: "Sheet1");
 
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
+    private static byte[] BuildMultiFontSheet() => Create(
+        [Row(1, Text("A1", "Small", 1)), Row(2, Text("A2", "Large", 2))],
+        styles: Styles(
+            fonts: [new Font(new FontSize { Val = 8 }), new Font(new FontSize { Val = 16 })],
+            formats: [new CellFormat { FontId = 1, ApplyFont = true }, new CellFormat { FontId = 2, ApplyFont = true }]),
+        name: "Sheet1");
 
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(new Font()),
-                new Fills(
-                    new Fill(new PatternFill { PatternType = PatternValues.None }),
-                    new Fill(new PatternFill { PatternType = PatternValues.Gray125 }),
-                    new Fill(new PatternFill(new ForegroundColor { Rgb = "FF4472C4" })
-                        { PatternType = PatternValues.Solid })),
-                new Borders(new Border()),
-                new CellFormats(
-                    new CellFormat(),
-                    new CellFormat { FillId = 2, ApplyFill = true }));
+    private static byte[] BuildMergedSheet() => Create(
+        [TextRow(1, "Merged Title"), TextRow(2, "D20", "D21", "D22"), TextRow(3, "D30", "D31", "D32")],
+        sheet => sheet.Append(new MergeCells(new MergeCell { Reference = "A1:C1" })), Styles(), name: "Sheet1");
 
-            var sheetData = new SheetData();
+    private static byte[] BuildVerticalMergeSheet() => Create(
+        [TextRow(1, "Tall Cell", "Right1"), TextRow(2, "", "Right2"), TextRow(3, "", "Right3"), TextRow(4, "Below", "Right4")],
+        sheet => sheet.Append(new MergeCells(new MergeCell { Reference = "A1:A3" })), Styles(), name: "Sheet1");
 
-            // Header row with fill
-            var headerRow = new Row { RowIndex = 1 };
-            for (int c = 0; c < 3; c++)
-                headerRow.Append(new Cell
-                {
-                    CellReference = $"{(char)('A' + c)}1",
-                    DataType = CellValues.String,
-                    CellValue = new CellValue($"Header{c + 1}"),
-                    StyleIndex = 1
-                });
-            sheetData.Append(headerRow);
-
-            // Data row
-            var dataRow = new Row { RowIndex = 2 };
-            for (int c = 0; c < 3; c++)
-                dataRow.Append(new Cell
-                {
-                    CellReference = $"{(char)('A' + c)}2",
-                    DataType = CellValues.String,
-                    CellValue = new CellValue($"Data{c + 1}")
-                });
-            sheetData.Append(dataRow);
-
-            wsPart.Worksheet = new Worksheet(sheetData);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a 3×2 sheet with different font sizes (8pt and 16pt).
-    /// </summary>
-    private static byte[] BuildMultiFontSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = new Stylesheet(
-                new Fonts(
-                    new Font(), // 0: default
-                    new Font(new FontSize { Val = 8 }),  // 1: small
-                    new Font(new FontSize { Val = 16 })), // 2: large
-                new Fills(
-                    new Fill(new PatternFill { PatternType = PatternValues.None }),
-                    new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-                new Borders(new Border()),
-                new CellFormats(
-                    new CellFormat(),
-                    new CellFormat { FontId = 1, ApplyFont = true },
-                    new CellFormat { FontId = 2, ApplyFont = true }));
-
-            var sheetData = new SheetData();
-
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(new Cell { CellReference = "A1", DataType = CellValues.String,
-                CellValue = new CellValue("Small"), StyleIndex = 1 });
-            sheetData.Append(row1);
-
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(new Cell { CellReference = "A2", DataType = CellValues.String,
-                CellValue = new CellValue("Large"), StyleIndex = 2 });
-            sheetData.Append(row2);
-
-            wsPart.Worksheet = new Worksheet(sheetData);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a 3×3 sheet with a horizontal merge at A1:C1 containing "Merged Title".
-    /// </summary>
-    private static byte[] BuildMergedSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = CreateMinimalStylesheet();
-
-            var sheetData = new SheetData();
-
-            // Row 1: merged A1:C1
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(new Cell { CellReference = "A1", DataType = CellValues.String,
-                CellValue = new CellValue("Merged Title") });
-            sheetData.Append(row1);
-
-            // Data rows
-            for (int r = 2; r <= 3; r++)
-            {
-                var row = new Row { RowIndex = (uint)r };
-                for (int c = 0; c < 3; c++)
-                    row.Append(new Cell { CellReference = $"{(char)('A' + c)}{r}",
-                        DataType = CellValues.String, CellValue = new CellValue($"D{r}{c}") });
-                sheetData.Append(row);
-            }
-
-            var mergeCells = new MergeCells(new MergeCell { Reference = "A1:C1" });
-            wsPart.Worksheet = new Worksheet(sheetData, mergeCells);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a 4×2 sheet with a vertical merge at A1:A3 containing "Tall Cell".
-    /// </summary>
-    private static byte[] BuildVerticalMergeSheet()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = CreateMinimalStylesheet();
-
-            var sheetData = new SheetData();
-
-            var row1 = new Row { RowIndex = 1 };
-            row1.Append(
-                new Cell { CellReference = "A1", DataType = CellValues.String, CellValue = new CellValue("Tall Cell") },
-                new Cell { CellReference = "B1", DataType = CellValues.String, CellValue = new CellValue("Right1") });
-            sheetData.Append(row1);
-
-            var row2 = new Row { RowIndex = 2 };
-            row2.Append(
-                new Cell { CellReference = "B2", DataType = CellValues.String, CellValue = new CellValue("Right2") });
-            sheetData.Append(row2);
-
-            var row3 = new Row { RowIndex = 3 };
-            row3.Append(
-                new Cell { CellReference = "B3", DataType = CellValues.String, CellValue = new CellValue("Right3") });
-            sheetData.Append(row3);
-
-            var row4 = new Row { RowIndex = 4 };
-            row4.Append(
-                new Cell { CellReference = "A4", DataType = CellValues.String, CellValue = new CellValue("Below") },
-                new Cell { CellReference = "B4", DataType = CellValues.String, CellValue = new CellValue("Right4") });
-            sheetData.Append(row4);
-
-            var mergeCells = new MergeCells(new MergeCell { Reference = "A1:A3" });
-            wsPart.Worksheet = new Worksheet(sheetData, mergeCells);
-        }
-        return ms.ToArray();
-    }
-
-    /// <summary>
-    /// Builds a 3×3 sheet with an embedded PNG image at B2 (TwoCellAnchor).
-    /// </summary>
-    private static byte[] BuildSheetWithImage()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = SpreadsheetDocument.Create(ms, SpreadsheetDocumentType.Workbook))
-        {
-            var wbPart = doc.AddWorkbookPart();
-            wbPart.Workbook = new Workbook(new Sheets(
-                new Sheet { Id = "rId1", SheetId = 1, Name = "Sheet1" }));
-
-            var wsPart = wbPart.AddNewPart<WorksheetPart>("rId1");
-
-            var stylesPart = wbPart.AddNewPart<WorkbookStylesPart>();
-            stylesPart.Stylesheet = CreateMinimalStylesheet();
-
-            var sheetData = new SheetData();
-            for (int r = 1; r <= 3; r++)
-            {
-                var row = new Row { RowIndex = (uint)r };
-                for (int c = 0; c < 3; c++)
-                    row.Append(new Cell { CellReference = $"{(char)('A' + c)}{r}",
-                        DataType = CellValues.String, CellValue = new CellValue($"C{r}{c}") });
-                sheetData.Append(row);
-            }
-
-            // Add image
-            var drawingsPart = wsPart.AddNewPart<DrawingsPart>();
-            var imagePart = drawingsPart.AddImagePart(ImagePartType.Png);
-            imagePart.FeedData(new MemoryStream(CreateMinimalPng()));
-            string imageRelId = drawingsPart.GetIdOfPart(imagePart);
-
-            drawingsPart.WorksheetDrawing = new DocumentFormat.OpenXml.Drawing.Spreadsheet.WorksheetDrawing(
-                new DocumentFormat.OpenXml.Drawing.Spreadsheet.TwoCellAnchor(
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.FromMarker(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnId("1"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnOffset("0"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowId("1"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowOffset("0")),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.ToMarker(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnId("2"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ColumnOffset("0"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowId("2"),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.RowOffset("0")),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.Picture(
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualPictureProperties(
-                            new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualDrawingProperties { Id = 2, Name = "TestImg" },
-                            new DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualPictureDrawingProperties()),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.BlipFill(
-                            new DocumentFormat.OpenXml.Drawing.Blip { Embed = imageRelId },
-                            new DocumentFormat.OpenXml.Drawing.Stretch(new DocumentFormat.OpenXml.Drawing.FillRectangle())),
-                        new DocumentFormat.OpenXml.Drawing.Spreadsheet.ShapeProperties(
-                            new DocumentFormat.OpenXml.Drawing.Transform2D(
-                                new DocumentFormat.OpenXml.Drawing.Offset { X = 0, Y = 0 },
-                                new DocumentFormat.OpenXml.Drawing.Extents { Cx = 914400, Cy = 914400 }),
-                            new DocumentFormat.OpenXml.Drawing.PresetGeometry(
-                                new DocumentFormat.OpenXml.Drawing.AdjustValueList()) { Preset = DocumentFormat.OpenXml.Drawing.ShapeTypeValues.Rectangle })),
-                    new DocumentFormat.OpenXml.Drawing.Spreadsheet.ClientData()));
-
-            var drawingRelId = wsPart.GetIdOfPart(drawingsPart);
-            wsPart.Worksheet = new Worksheet(sheetData, new Drawing { Id = drawingRelId });
-        }
-        return ms.ToArray();
-    }
-
-    #endregion
-
-    #region Shared Helpers
-
-    private static Stylesheet CreateMinimalStylesheet() => new(
-        new Fonts(new Font()),
-        new Fills(
-            new Fill(new PatternFill { PatternType = PatternValues.None }),
-            new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
-        new Borders(new Border()),
-        new CellFormats(new CellFormat()));
-
-    /// <summary>
-    /// Valid 2×2 red PNG image (124 bytes). Pre-generated for cross-platform compatibility.
-    /// </summary>
-    private static byte[] CreateMinimalPng() =>
-    [
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00,
-        0x01, 0x73, 0x52, 0x47, 0x42, 0x00, 0xAE, 0xCE, 0x1C, 0xE9, 0x00, 0x00,
-        0x00, 0x04, 0x67, 0x41, 0x4D, 0x41, 0x00, 0x00, 0xB1, 0x8F, 0x0B, 0xFC,
-        0x61, 0x05, 0x00, 0x00, 0x00, 0x09, 0x70, 0x48, 0x59, 0x73, 0x00, 0x00,
-        0x0E, 0xC3, 0x00, 0x00, 0x0E, 0xC3, 0x01, 0xC7, 0x6F, 0xA8, 0x64, 0x00,
-        0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x18, 0x57, 0x63, 0xF8, 0xCF,
-        0xC0, 0xF0, 0x1F, 0x84, 0x19, 0x60, 0x0C, 0x00, 0x47, 0xCA, 0x07, 0xF9,
-        0x3C, 0xE4, 0x09, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
-        0xAE, 0x42, 0x60, 0x82
-    ];
-
-    private static (List<PdfImage> Images, List<PdfText> Texts) AnalyzePdf(byte[] pdfBytes) =>
-        (PdfProbe.Images(pdfBytes, 1), PdfProbe.Texts(pdfBytes));
-
-    #endregion
+    private static byte[] BuildSheetWithImage() => Create(
+        [TextRow(1, "C10", "C11", "C12"), TextRow(2, "C20", "C21", "C22"), TextRow(3, "C30", "C31", "C32")],
+        styles: Styles(), drawings: part => [PictureOverB2(part, "TestImg")], name: "Sheet1");
 }

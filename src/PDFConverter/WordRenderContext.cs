@@ -8,7 +8,6 @@ internal sealed class WordRenderContext
 {
     public WordRenderContext(WordprocessingDocument document, ImageStore images)
     {
-        Document = document;
         MainPart = document.MainDocumentPart
             ?? throw new InvalidOperationException("The document has no main part.");
         Images = images;
@@ -17,9 +16,9 @@ internal sealed class WordRenderContext
         DefaultStyle = ResolveDefaultStyle();
     }
 
-    public WordprocessingDocument Document { get; }
     public MainDocumentPart MainPart { get; }
     public ImageStore Images { get; }
+    public Action<ConversionWarning>? Warn { get; init; }
     public WordStyleCache Styles { get; }
     public WordNumbering Numbering { get; }
     public TextStyle DefaultStyle { get; }
@@ -33,6 +32,9 @@ internal sealed class WordRenderContext
     public Paragraph Prepare(Paragraph paragraph)
     {
         paragraph.DefaultStyle = DefaultStyle;
+        paragraph.JustifiesLineBreaks = Styles.ExpandsLineBreaks;
+        paragraph.NarrowsSpacesToFit = Styles.LaysOutAsWord2013;
+        paragraph.TabsFromMargin = true;
         return paragraph;
     }
 

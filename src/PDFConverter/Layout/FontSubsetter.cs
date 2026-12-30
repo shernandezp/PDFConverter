@@ -12,7 +12,7 @@ internal static class FontSubsetter
         {
             return Strip(font, usedGlyphs, collectionIndex);
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IOException)
         {
             return null;
         }
@@ -20,7 +20,37 @@ internal static class FontSubsetter
 
     static byte[]? Strip(byte[] font, IReadOnlySet<ushort> usedGlyphs, int collectionIndex)
     {
-        var data = font.AsSpan();
+        ReadOnlySpan<byte> data = font;
+        var tables = ReadTableDirectory(data, collectionIndex);
+        if (tables == null || !tables.TryGetValue("glyf", out var glyf) || !tables.TryGetValue("loca", out var loca)
+            || !tables.TryGetValue("head", out var head) || !tables.TryGetValue("maxp", out var maxp))
+            return null;
+
+        var longLoca = BinaryPrimitives.ReadInt16BigEndian(data[(head.Offset + 50)..]) == 1;
+        var glyphCount = BinaryPrimitives.ReadUInt16BigEndian(data[(maxp.Offset + 4)..]);
+        var offsets = ReadLoca(data.Slice(loca.Offset, loca.Length), glyphCount, longLoca);
+        if (offsets == null) return null;
+
+        var outlines = data.Slice(glyf.Offset, glyf.Length);
+        var keep = WithComponents(outlines, offsets, usedGlyphs);
+        var (newGlyf, newLoca) = RebuildOutlines(outlines, offsets, keep);
+
+        var output = new List<(string Tag, byte[] Data)>
+        {
+            ("glyf", newGlyf),
+            ("loca", newLoca),
+            ("head", PatchHead(data.Slice(head.Offset, head.Length))),
+            ("post", PatchPost(tables.TryGetValue("post", out var post) ? data.Slice(post.Offset, post.Length) : [])),
+        };
+        foreach (var tag in KeptTables)
+            if (tables.TryGetValue(tag, out var table))
+                output.Add((tag, data.Slice(table.Offset, table.Length).ToArray()));
+
+        return Assemble(output);
+    }
+
+    static Dictionary<string, (int Offset, int Length)>? ReadTableDirectory(ReadOnlySpan<byte> data, int collectionIndex)
+    {
         var directory = 0;
         if (BinaryPrimitives.ReadUInt32BigEndian(data) == 0x74746366)
         {
@@ -44,68 +74,58 @@ internal static class FontSubsetter
             if (offset < 0 || length < 0 || offset + length > data.Length) return null;
             tables[tag] = (offset, length);
         }
+        return tables;
+    }
 
-        if (!tables.TryGetValue("glyf", out var glyf) || !tables.TryGetValue("loca", out var loca)
-            || !tables.TryGetValue("head", out var head) || !tables.TryGetValue("maxp", out var maxp))
-            return null;
-
-        var longLoca = BinaryPrimitives.ReadInt16BigEndian(data[(head.Offset + 50)..]) == 1;
-        var glyphCount = BinaryPrimitives.ReadUInt16BigEndian(data[(maxp.Offset + 4)..]);
-        var offsets = ReadLoca(data.Slice(loca.Offset, loca.Length), glyphCount, longLoca);
-        if (offsets == null) return null;
-
+    static HashSet<ushort> WithComponents(ReadOnlySpan<byte> glyf, uint[] offsets, IReadOnlySet<ushort> usedGlyphs)
+    {
         var keep = new HashSet<ushort> { 0 };
         var pending = new Stack<ushort>(usedGlyphs);
         while (pending.Count > 0)
         {
             var glyph = pending.Pop();
-            if (glyph >= glyphCount || !keep.Add(glyph)) continue;
-            foreach (var component in Components(data.Slice(glyf.Offset, glyf.Length), offsets, glyph))
-                pending.Push(component);
+            if (glyph >= offsets.Length - 1 || !keep.Add(glyph)) continue;
+            foreach (var component in Components(glyf, offsets, glyph)) pending.Push(component);
         }
+        return keep;
+    }
 
+    static (byte[] Glyf, byte[] Loca) RebuildOutlines(ReadOnlySpan<byte> glyf, uint[] offsets, HashSet<ushort> keep)
+    {
+        var glyphCount = offsets.Length - 1;
         var newGlyf = new MemoryStream();
-        var newOffsets = new uint[glyphCount + 1];
+        var newLoca = new byte[offsets.Length * 4];
         for (var glyph = 0; glyph < glyphCount; glyph++)
         {
-            newOffsets[glyph] = (uint)newGlyf.Length;
+            BinaryPrimitives.WriteUInt32BigEndian(newLoca.AsSpan(glyph * 4), (uint)newGlyf.Length);
             if (!keep.Contains((ushort)glyph)) continue;
 
             var start = (int)offsets[glyph];
             var length = (int)(offsets[glyph + 1] - offsets[glyph]);
             if (length <= 0 || start + length > glyf.Length) continue;
 
-            newGlyf.Write(data.Slice(glyf.Offset + start, length));
+            newGlyf.Write(glyf.Slice(start, length));
             while (newGlyf.Length % 4 != 0) newGlyf.WriteByte(0);
         }
-        newOffsets[glyphCount] = (uint)newGlyf.Length;
+        BinaryPrimitives.WriteUInt32BigEndian(newLoca.AsSpan(glyphCount * 4), (uint)newGlyf.Length);
+        return (newGlyf.ToArray(), newLoca);
+    }
 
-        var newLoca = new byte[(glyphCount + 1) * 4];
-        for (var i = 0; i <= glyphCount; i++)
-            BinaryPrimitives.WriteUInt32BigEndian(newLoca.AsSpan(i * 4), newOffsets[i]);
+    static byte[] PatchHead(ReadOnlySpan<byte> head)
+    {
+        var copy = head.ToArray();
+        BinaryPrimitives.WriteInt16BigEndian(copy.AsSpan(50), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(copy.AsSpan(8), 0);
+        return copy;
+    }
 
-        var headCopy = data.Slice(head.Offset, head.Length).ToArray();
-        BinaryPrimitives.WriteInt16BigEndian(headCopy.AsSpan(50), 1);
-        BinaryPrimitives.WriteUInt32BigEndian(headCopy.AsSpan(8), 0);
-
-        // Version 3 keeps the header (italic angle, underline, fixed pitch) and drops the glyph names.
-        var postCopy = new byte[32];
-        if (tables.TryGetValue("post", out var post) && post.Length >= 32)
-            data.Slice(post.Offset, 32).CopyTo(postCopy);
-        BinaryPrimitives.WriteUInt32BigEndian(postCopy, 0x00030000);
-
-        var output = new List<(string Tag, byte[] Data)>
-        {
-            ("glyf", newGlyf.ToArray()),
-            ("loca", newLoca),
-            ("head", headCopy),
-            ("post", postCopy),
-        };
-        foreach (var tag in KeptTables)
-            if (tables.TryGetValue(tag, out var table))
-                output.Add((tag, data.Slice(table.Offset, table.Length).ToArray()));
-
-        return Assemble(output);
+    // Version 3 keeps the header (italic angle, underline, fixed pitch) and drops the glyph names.
+    static byte[] PatchPost(ReadOnlySpan<byte> post)
+    {
+        var copy = new byte[32];
+        if (post.Length >= 32) post[..32].CopyTo(copy);
+        BinaryPrimitives.WriteUInt32BigEndian(copy, 0x00030000);
+        return copy;
     }
 
     static uint[]? ReadLoca(ReadOnlySpan<byte> loca, int glyphCount, bool longFormat)

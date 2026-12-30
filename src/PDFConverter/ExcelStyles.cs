@@ -28,9 +28,23 @@ internal sealed class ExcelStyles
     readonly List<S.Fill> _fills;
     readonly List<S.Font> _fonts;
     readonly List<S.Border> _borders;
+    readonly List<S.SharedStringItem> _sharedStrings;
     readonly Dictionary<uint, string> _customNumberFormats = new();
-    readonly List<string> _themeColors = [];
+    readonly IReadOnlyList<string> _themeColors;
     readonly Dictionary<uint, ExcelCellStyleInfo> _resolved = new();
+
+    public ExcelFontMetrics Fonts { get; } = new();
+
+    public bool Date1904 { get; }
+
+    public ExcelFontMeasure DefaultFont
+    {
+        get
+        {
+            var style = GetCellStyle(0);
+            return Fonts.For(style.FontFamily, style.FontSize ?? LayoutDefaults.ExcelFontSizePoints);
+        }
+    }
 
     ExcelStyles(WorkbookPart workbookPart)
     {
@@ -39,6 +53,8 @@ internal sealed class ExcelStyles
         _fills = _stylesheet?.Fills?.Elements<S.Fill>().ToList() ?? [];
         _fonts = _stylesheet?.Fonts?.Elements<S.Font>().ToList() ?? [];
         _borders = _stylesheet?.Borders?.Elements<S.Border>().ToList() ?? [];
+        _sharedStrings = workbookPart.SharedStringTablePart?.SharedStringTable?.Elements<S.SharedStringItem>().ToList() ?? [];
+        Date1904 = workbookPart.Workbook?.WorkbookProperties?.Date1904?.Value == true;
 
         foreach (var format in _stylesheet?.NumberingFormats?.Elements<S.NumberingFormat>() ?? [])
         {
@@ -46,36 +62,13 @@ internal sealed class ExcelStyles
                 _customNumberFormats[id] = code;
         }
 
-        foreach (var color in workbookPart.ThemePart?.Theme?.ThemeElements?.ColorScheme?.Elements() ?? [])
-        {
-            var rgb = color.Descendants<DocumentFormat.OpenXml.Drawing.RgbColorModelHex>().FirstOrDefault()?.Val?.Value
-                ?? color.Descendants<DocumentFormat.OpenXml.Drawing.SystemColor>().FirstOrDefault()?.LastColor?.Value;
-            _themeColors.Add(rgb ?? "000000");
-        }
+        _themeColors = workbookPart.ThemePart?.Theme?.ThemeElements?.ColorScheme is { } scheme ? ThemeColors.Read(scheme) : [];
     }
 
     public static ExcelStyles For(WorkbookPart workbookPart) =>
         Caches.GetValue(workbookPart, part => new ExcelStyles(part));
 
-    static readonly string[] SchemeColorNames =
-        ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
-
-    /// <summary>The colour held by a DrawingML element such as a:solidFill or a:lnRef, as RRGGBB.</summary>
-    public string? GetDrawingColor(DocumentFormat.OpenXml.OpenXmlElement container)
-    {
-        if (container.GetFirstChild<DocumentFormat.OpenXml.Drawing.RgbColorModelHex>()?.Val?.Value is { } rgb) return rgb;
-
-        var name = container.GetFirstChild<DocumentFormat.OpenXml.Drawing.SchemeColor>()?.Val?.InnerText switch
-        {
-            "tx1" => "dk1",
-            "bg1" => "lt1",
-            "tx2" => "dk2",
-            "bg2" => "lt2",
-            var other => other,
-        };
-        var index = Array.IndexOf(SchemeColorNames, name);
-        return index >= 0 && index < _themeColors.Count ? _themeColors[index] : null;
-    }
+    public string? GetDrawingColor(DocumentFormat.OpenXml.OpenXmlElement container) => ThemeColors.Resolve(container, _themeColors);
 
     public string? GetNumberFormat(uint? numberFormatId)
     {
@@ -117,11 +110,13 @@ internal sealed class ExcelStyles
 
     public ExcelCellStyleInfo GetCellStyle(uint? styleIndex)
     {
-        if (styleIndex is not { } index || index >= _cellFormats.Count) return ExcelCellStyleInfo.Empty;
+        // A cell that names no style uses the first one, which carries the workbook's default font.
+        var index = styleIndex ?? 0;
+        if (index >= _cellFormats.Count) return ExcelCellStyleInfo.Empty;
         if (_resolved.TryGetValue(index, out var cached)) return cached;
 
         var format = _cellFormats[(int)index];
-        var (fontFamily, fontSize, fontColor, bold, italic) = ReadFont(format.FontId?.Value);
+        var font = format.FontId?.Value is { } fontId && fontId < _fonts.Count ? ReadFont(_fonts[(int)fontId]) : ExcelFontInfo.Empty;
 
         var resolved = new ExcelCellStyleInfo(
             format.Alignment?.Horizontal?.InnerText,
@@ -129,8 +124,9 @@ internal sealed class ExcelStyles
             ReadFill(format.FillId?.Value),
             format.NumberFormatId?.Value,
             ReadBorders(format.BorderId?.Value),
-            fontFamily, fontSize, fontColor, bold, italic,
-            format.Alignment?.WrapText?.Value == true);
+            font.Family, font.Size, font.Color, font.Bold, font.Italic,
+            format.Alignment?.WrapText?.Value == true, font.Underline, font.Strike, (int)(format.Alignment?.Indent?.Value ?? 0),
+            format.Alignment?.ShrinkToFit?.Value == true, (format.Alignment?.TextRotation?.Value ?? 0) != 0);
 
         _resolved[index] = resolved;
         return resolved;
@@ -144,15 +140,38 @@ internal sealed class ExcelStyles
         return ResolveColor(pattern.ForegroundColor) ?? ResolveColor(pattern.BackgroundColor);
     }
 
-    (string? Family, double? Size, string? Color, bool Bold, bool Italic) ReadFont(uint? fontId)
-    {
-        if (fontId is not { } id || id >= _fonts.Count) return (null, null, null, false, false);
+    /// <summary>Reads a stylesheet font or the properties of a rich-text run, which hold the same children.</summary>
+    public ExcelFontInfo ReadFont(DocumentFormat.OpenXml.OpenXmlElement font) => new(
+        font.GetFirstChild<S.FontName>()?.Val?.Value ?? font.GetFirstChild<S.RunFont>()?.Val?.Value,
+        font.GetFirstChild<S.FontSize>()?.Val?.Value,
+        ResolveColor(font.GetFirstChild<S.Color>()),
+        font.GetFirstChild<S.Bold>() is { } bold && bold.Val?.Value != false,
+        font.GetFirstChild<S.Italic>() is { } italic && italic.Val?.Value != false,
+        font.GetFirstChild<S.Underline>() is { } underline && underline.Val?.Value != S.UnderlineValues.None,
+        font.GetFirstChild<S.Strike>() is { } strike && strike.Val?.Value != false);
 
-        var font = _fonts[(int)id];
-        var color = ResolveColor(font.Color)?.TrimStart('#');
-        return (font.FontName?.Val?.Value, font.FontSize?.Val?.Value, color,
-            font.Bold != null, font.Italic != null);
+    public ConditionalFormat? DifferentialFormat(uint id)
+    {
+        var format = _stylesheet?.DifferentialFormats?.Elements<S.DifferentialFormat>().ElementAtOrDefault((int)id);
+        if (format == null) return null;
+
+        var font = format.Font is { } source ? ReadFont(source) : ExcelFontInfo.Empty;
+        var pattern = format.Fill?.PatternFill;
+        return new ConditionalFormat
+        {
+            // A differential fill keeps its colour in the background slot, unlike a cell fill.
+            Fill = ResolveColor(pattern?.BackgroundColor) ?? ResolveColor(pattern?.ForegroundColor),
+            FontColor = font.Color,
+            Bold = font.Bold,
+            Italic = font.Italic,
+            Underline = font.Underline,
+            Strike = font.Strike,
+            HidesValue = format.NumberingFormat?.FormatCode?.Value is { Length: > 0 } code && code.All(c => c == ';'),
+        };
     }
+
+    public S.SharedStringItem? SharedString(int index) =>
+        index >= 0 && index < _sharedStrings.Count ? _sharedStrings[index] : null;
 
     BorderInfo ReadBorders(uint? borderId)
     {
@@ -176,30 +195,29 @@ internal sealed class ExcelStyles
 
     static double BorderWidth(S.BorderStyleValues style)
     {
-        if (style == S.BorderStyleValues.Hair) return 0.25;
-        if (style == S.BorderStyleValues.Double) return 1.5;
-        if (style == S.BorderStyleValues.Thick) return 2.0;
+        if (style == S.BorderStyleValues.Hair) return 0.12;
+        if (style == S.BorderStyleValues.Double || style == S.BorderStyleValues.Thick) return 2.88;
         if (style == S.BorderStyleValues.Medium || style == S.BorderStyleValues.MediumDashed
             || style == S.BorderStyleValues.MediumDashDot || style == S.BorderStyleValues.MediumDashDotDot
-            || style == S.BorderStyleValues.SlantDashDot) return 1.0;
-        return LayoutDefaults.BorderWidthPoints;
+            || style == S.BorderStyleValues.SlantDashDot) return 1.92;
+        return 0.96;
     }
 
-    string? ResolveColor(S.ColorType? color)
+    public string? ResolveColor(S.ColorType? color)
     {
         if (color == null || color.Auto?.Value == true) return null;
 
         var rgb = color.Rgb?.Value;
-        if (!string.IsNullOrEmpty(rgb)) return "#" + (rgb.Length == 8 ? rgb[2..] : rgb);
+        if (!string.IsNullOrEmpty(rgb)) return rgb.Length == 8 ? rgb[2..] : rgb;
 
         if (color.Indexed?.Value is { } indexed && indexed < IndexedPalette.Length)
-            return "#" + IndexedPalette[indexed];
+            return IndexedPalette[indexed];
 
         if (color.Theme?.Value is not { } theme) return null;
         var schemeIndex = theme < ThemeColorOrder.Length ? ThemeColorOrder[theme] : (int)theme;
         if (schemeIndex >= _themeColors.Count) return null;
 
-        return "#" + ApplyTint(_themeColors[schemeIndex], color.Tint?.Value ?? 0);
+        return ApplyTint(_themeColors[schemeIndex], color.Tint?.Value ?? 0);
     }
 
     static string ApplyTint(string rgb, double tint)
@@ -212,7 +230,7 @@ internal sealed class ExcelStyles
             var value = Convert.ToInt32(rgb.Substring(channel * 2, 2), 16);
             var tinted = tint > 0 ? value * (1 - tint) + 255 * tint : value * (1 + tint);
             var clamped = (int)Math.Round(Math.Clamp(tinted, 0, 255));
-            clamped.ToString("X2").AsSpan().CopyTo(result[(channel * 2)..]);
+            clamped.ToString("X2", System.Globalization.CultureInfo.InvariantCulture).AsSpan().CopyTo(result[(channel * 2)..]);
         }
         return new string(result);
     }

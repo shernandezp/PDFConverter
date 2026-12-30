@@ -22,4 +22,23 @@ internal static class ColorUtils
         color = new SKColor((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
         return true;
     }
+
+    // lumMod and lumOff are thousandths of a percent of the colour's lightness.
+    public static SKColor Shade(SKColor color, DocumentFormat.OpenXml.OpenXmlElement source)
+    {
+        var modulation = source.GetFirstChild<DocumentFormat.OpenXml.Drawing.LuminanceModulation>()?.Val?.Value;
+        var offset = source.GetFirstChild<DocumentFormat.OpenXml.Drawing.LuminanceOffset>()?.Val?.Value;
+        if (modulation == null && offset == null) return color;
+
+        color.ToHsl(out var hue, out var saturation, out var lightness);
+        return SKColor.FromHsl(hue, saturation,
+            Math.Clamp(lightness * (modulation ?? 100000) / 100000f + (offset ?? 0) / 1000f, 0, 100));
+    }
+
+    public static string Shade(string rgb, DocumentFormat.OpenXml.OpenXmlElement source)
+    {
+        if (!TryParse(rgb, out var color)) return rgb;
+        var shaded = Shade(color, source);
+        return $"{shaded.Red:X2}{shaded.Green:X2}{shaded.Blue:X2}";
+    }
 }

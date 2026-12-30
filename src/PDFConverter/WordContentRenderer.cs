@@ -1,6 +1,9 @@
+using System.Globalization;
 using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
 using PDFConverter.Layout;
 using SkiaSharp;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace PDFConverter;
@@ -9,81 +12,109 @@ internal readonly record struct InlineOptions(
     double MaxImageWidthPoints = 0,
     Func<WordImage, bool>? SkipImage = null,
     bool ConditionalBold = false,
-    string? ConditionalColor = null);
+    string? ConditionalColor = null,
+    string? Link = null);
 
 internal static class WordContentRenderer
 {
-    public static bool Render(WordRenderContext ctx, OpenXmlElement container, W.Paragraph source,
-        Paragraph target, InlineOptions options = default) =>
-        RenderChildren(ctx, container, source, target, options, new FieldState());
+    const int PrivateUseSymbolOffset = 0xF000;
 
-    static bool RenderChildren(WordRenderContext ctx, OpenXmlElement container, W.Paragraph source,
+    public static void Render(WordRenderContext ctx, W.Paragraph source, Paragraph target, InlineOptions options = default) =>
+        RenderChildren(ctx, source, source, target, options, new FieldState());
+
+    static void RenderChildren(WordRenderContext ctx, OpenXmlElement container, W.Paragraph source,
         Paragraph target, InlineOptions options, FieldState fields)
     {
-        var added = false;
         foreach (var child in container.ChildElements)
         {
             switch (child)
             {
                 case W.Run run:
-                    added |= RenderRun(ctx, run, source, target, options, fields);
+                    RenderRun(ctx, run, source, target, options, fields);
                     break;
                 case W.Hyperlink hyperlink:
-                    added |= RenderHyperlink(ctx, hyperlink, source, target, options, fields);
+                    RenderChildren(ctx, hyperlink, source, target,
+                        options with { Link = Destination(ctx, hyperlink) ?? options.Link }, fields);
                     break;
-                case W.SdtRun sdtRun when sdtRun.SdtContentRun != null:
-                    added |= RenderChildren(ctx, sdtRun.SdtContentRun, source, target, options, fields);
+                case W.SdtRun { SdtContentRun: { } content }:
+                    RenderChildren(ctx, content, source, target, options, fields);
                     break;
-                case W.SimpleField simpleField:
-                    added |= RenderSimpleField(ctx, simpleField, source, target, options, fields);
+                case W.SimpleField field:
+                    RenderSimpleField(ctx, field, source, target, options, fields);
                     break;
-                case W.BookmarkStart bookmark when !string.IsNullOrEmpty(bookmark.Name?.Value):
-                    target.Add(new BookmarkInline(bookmark.Name!.Value!));
+                case W.BookmarkStart { Name.Value: { Length: > 0 } name }:
+                    target.Add(new BookmarkInline(name));
                     break;
             }
         }
-        return added;
     }
 
-    static bool RenderRun(WordRenderContext ctx, W.Run run, W.Paragraph source, Paragraph target,
+    static void RenderRun(WordRenderContext ctx, W.Run run, W.Paragraph source, Paragraph target,
         InlineOptions options, FieldState fields)
     {
         var format = ResolveFormat(ctx, run, source, options);
 
-        var added = false;
         foreach (var child in run.ChildElements)
         {
-            switch (child)
-            {
-                case W.FieldChar fieldChar:
-                    added |= fields.OnFieldChar(fieldChar, target, format);
-                    break;
-                case W.FieldCode code:
-                    fields.OnInstruction(code.Text);
-                    break;
-                case W.Text text when !fields.SuppressResult && !format.Hidden && !string.IsNullOrEmpty(text.Text):
-                    AddText(target, format.TransformText(text.Text), format);
-                    added = true;
-                    break;
-                case W.NoBreakHyphen when !fields.SuppressResult && !format.Hidden:
-                    AddText(target, "‑", format);
-                    added = true;
-                    break;
-                case W.SymbolChar symbol when !fields.SuppressResult && !format.Hidden:
-                    added |= AddSymbol(target, symbol, format);
-                    break;
-                case W.Break brk when !format.Hidden:
-                    AddBreak(target, brk);
-                    break;
-                case W.TabChar when !format.Hidden:
-                    target.Add(new TabInline());
-                    break;
-                case W.Drawing when !format.Hidden:
-                    added |= RenderRunImages(ctx, run, target, options);
-                    break;
-            }
+            if (child is W.FieldChar fieldChar) fields.OnFieldChar(fieldChar, target, format);
+            else if (child is W.FieldCode code) fields.OnInstruction(code.Text);
+            else if (!fields.SuppressResult && !format.Hidden) RenderContent(ctx, child, target, format, options);
         }
-        return added;
+    }
+
+    static void RenderContent(WordRenderContext ctx, OpenXmlElement child, Paragraph target, RunFormat format, InlineOptions options)
+    {
+        switch (child)
+        {
+            case W.Text { Text.Length: > 0 } text:
+                AddText(target, format.TransformText(text.Text), format, options.Link);
+                break;
+            case W.NoBreakHyphen:
+                AddText(target, "‑", format, options.Link);
+                break;
+            case W.SymbolChar symbol:
+                AddSymbol(target, symbol, format, options.Link);
+                break;
+            case W.Break { Type.Value: var type } when type == W.BreakValues.Page && target.IsEmpty:
+                target.PageBreakBefore = true;
+                break;
+            case W.Break pageOrLine:
+                target.Add(new LineBreakInline(endsPage: pageOrLine.Type?.Value == W.BreakValues.Page));
+                break;
+            case W.TabChar:
+                target.Add(new TabInline());
+                break;
+            case W.Drawing drawing:
+                if (!AddChart(ctx, drawing, target, options.MaxImageWidthPoints)) AddImages(ctx, drawing, target, options);
+                break;
+            case W.Picture picture:
+                AddImages(ctx, picture, target, options);
+                break;
+        }
+    }
+
+    static bool AddChart(WordRenderContext ctx, W.Drawing source, Paragraph target, double maxWidth)
+    {
+        var id = source.Descendants<C.ChartReference>().FirstOrDefault()?.Id?.Value;
+        var extent = source.Find("extent");
+        if (id == null || extent == null || !WordImageExtractor.OwnerOf(source, ctx.MainPart).TryGetPartById(id, out var part)
+            || part is not ChartPart { ChartSpace: { } space }) return false;
+
+        double Points(string name) => Units.TryParseLong(extent.Attribute(name), out var emu) ? Units.EmuToPoints(emu) : 0;
+        var (width, height) = (Points("cx"), Points("cy"));
+        if (maxWidth > 0 && width > maxWidth) (width, height) = (maxWidth, height * maxWidth / width);
+
+        var drawing = ChartRenderer.Render(space, width, height,
+            ThemeColors.Of(ctx.MainPart.ThemePart?.Theme?.ThemeElements?.ColorScheme),
+            space.GetFirstChild<C.Date1904>() is { } date1904 && date1904.Val?.Value != false, ctx.Warn);
+        if (drawing == null)
+        {
+            ctx.Warn?.Invoke(new ConversionWarning("chart-not-drawn", "A chart is of a kind that is not drawn."));
+            return false;
+        }
+
+        target.Add(new InlineDrawing(drawing));
+        return true;
     }
 
     static RunFormat ResolveFormat(WordRenderContext ctx, W.Run run, W.Paragraph source, InlineOptions options)
@@ -98,121 +129,56 @@ internal static class WordContentRenderer
         };
     }
 
-    static void AddText(Paragraph target, string text, RunFormat format, string? url = null) =>
-        target.Add(new TextRun(text, format.ToTextStyle(target.DefaultStyle), url));
-
-    static bool AddSymbol(Paragraph target, W.SymbolChar symbol, RunFormat format)
+    static void AddText(Paragraph target, string text, RunFormat format, string? link)
     {
-        if (!int.TryParse(symbol.Char?.Value, System.Globalization.NumberStyles.HexNumber,
-                System.Globalization.CultureInfo.InvariantCulture, out var codePoint))
-            return false;
-
-        // Symbol fonts keep their glyphs in the private use area; drop the offset so a text font shows them.
-        if (codePoint is >= 0xF000 and <= 0xF0FF) codePoint -= 0xF000;
-        AddText(target, char.ConvertFromUtf32(codePoint), format with { FontFamily = null });
-        return true;
+        var style = format.ToTextStyle(target.DefaultStyle);
+        if (link != null)
+            style = style with { Underline = LinePattern.Solid, Color = format.Color == null ? SKColors.Blue : style.Color };
+        target.Add(new TextRun(text, style, link));
     }
 
-    static void AddBreak(Paragraph target, W.Break brk)
+    static void AddSymbol(Paragraph target, W.SymbolChar symbol, RunFormat format, string? link)
     {
-        if (brk.Type?.Value == W.BreakValues.Page && target.IsEmpty)
-            target.PageBreakBefore = true;
-        else
-            target.Add(new LineBreakInline());
+        if (!int.TryParse(symbol.Char?.Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var codePoint)) return;
+
+        if (codePoint is >= PrivateUseSymbolOffset and <= PrivateUseSymbolOffset + 0xFF) codePoint -= PrivateUseSymbolOffset;
+        AddText(target, char.ConvertFromUtf32(codePoint), format with { FontFamily = null }, link);
     }
 
-    static bool RenderRunImages(WordRenderContext ctx, OpenXmlElement scope, Paragraph target, InlineOptions options)
+    static void AddImages(WordRenderContext ctx, OpenXmlElement scope, Paragraph target, InlineOptions options)
     {
-        var added = false;
-        foreach (var info in ctx.ImagesIn(scope))
+        foreach (var info in ctx.ImagesIn(scope).Where(info => options.SkipImage?.Invoke(info) != true))
         {
-            if (options.SkipImage?.Invoke(info) == true) continue;
-            added |= AddImage(ctx, info, target, options.MaxImageWidthPoints, info.HyperlinkUrl);
+            if (ctx.MaterializeImage(info) is not { } image) continue;
+            var width = options.MaxImageWidthPoints > 0 ? Math.Min(info.WidthPoints, options.MaxImageWidthPoints) : info.WidthPoints;
+            target.Add(new InlineImage(image, width, ScaledHeight(info, width), options.Link ?? info.HyperlinkUrl));
         }
-        return added;
     }
 
-    public static bool AddImage(WordRenderContext ctx, WordImage info, Paragraph target,
-        double maxWidthPoints, string? hyperlinkUrl)
-    {
-        var image = ctx.MaterializeImage(info);
-        if (image == null) return false;
-
-        var width = maxWidthPoints > 0 ? Math.Min(info.WidthPoints, maxWidthPoints) : info.WidthPoints;
-        target.Add(new InlineImage(image, width, ScaledHeight(info, width), hyperlinkUrl));
-        return true;
-    }
-
-    // Word stretches a picture to the extent stored in the drawing, which need not match the
-    // file's own aspect ratio; only without both extents is the file's ratio authoritative.
+    // Word stretches a picture to the extent its drawing states; the file's own proportions count only without one.
     public static double? ScaledHeight(WordImage info, double width) =>
         info.ExtentCxEmu.HasValue && info.ExtentCyEmu.HasValue
             ? info.HeightPoints * (width / Math.Max(info.WidthPoints, 0.01))
             : null;
 
-    static bool RenderHyperlink(WordRenderContext ctx, W.Hyperlink hyperlink, W.Paragraph source,
-        Paragraph target, InlineOptions options, FieldState fields)
+    static string? Destination(WordRenderContext ctx, W.Hyperlink hyperlink)
     {
-        var destination = ResolveDestination(ctx, hyperlink);
-        if (destination == null)
-            return RenderChildren(ctx, hyperlink, source, target, options, fields);
-
-        var added = false;
-        foreach (var run in hyperlink.Elements<W.Run>())
-        {
-            if (run.GetFirstChild<W.Drawing>() != null)
-            {
-                foreach (var info in ctx.ImagesIn(run))
-                    added |= AddImage(ctx, info, target, options.MaxImageWidthPoints, destination);
-                continue;
-            }
-
-            var format = ResolveFormat(ctx, run, source, options);
-            var text = run.InnerText;
-            if (string.IsNullOrEmpty(text)) continue;
-
-            var style = format.ToTextStyle(target.DefaultStyle) with { Underline = UnderlineStyle.Single };
-            if (format.Color == null) style = style with { Color = SKColors.Blue };
-            target.Add(new TextRun(format.TransformText(text), style, destination));
-            added = true;
-        }
-        return added;
+        var target = WordHelpers.HyperlinkTarget(WordImageExtractor.OwnerOf(hyperlink, ctx.MainPart), hyperlink.Id?.Value);
+        if (!string.IsNullOrEmpty(target)) return target;
+        return hyperlink.Anchor?.Value is { Length: > 0 } anchor ? "#" + anchor : null;
     }
 
-    static string? ResolveDestination(WordRenderContext ctx, W.Hyperlink hyperlink)
-    {
-        var relationshipId = hyperlink.Id?.Value;
-        if (!string.IsNullOrEmpty(relationshipId))
-        {
-            var owner = WordImageExtractor.OwnerOf(hyperlink, ctx.MainPart);
-            try
-            {
-                var uri = owner.HyperlinkRelationships.FirstOrDefault(r => r.Id == relationshipId)?.Uri?.ToString();
-                if (!string.IsNullOrEmpty(uri)) return uri;
-            }
-            catch (Exception ex)
-            {
-                OpenXmlHelpers.ImageLoadLogger?.Invoke(
-                    $"Unresolved hyperlink relationship '{relationshipId}': {ex.Message}");
-            }
-        }
-
-        var anchor = hyperlink.Anchor?.Value;
-        return string.IsNullOrEmpty(anchor) ? null : "#" + anchor;
-    }
-
-    static bool RenderSimpleField(WordRenderContext ctx, W.SimpleField field, W.Paragraph source,
+    static void RenderSimpleField(WordRenderContext ctx, W.SimpleField field, W.Paragraph source,
         Paragraph target, InlineOptions options, FieldState fields)
     {
         var firstRun = field.Elements<W.Run>().FirstOrDefault();
         var format = firstRun == null ? null : WordHelpers.ResolveRunFormatting(ctx.MainPart, firstRun, source);
 
-        return FieldState.TryEmit(field.Instruction?.Value, target, format)
-            || RenderChildren(ctx, field, source, target, options, fields);
+        if (!FieldState.TryEmit(field.Instruction?.Value, target, format))
+            RenderChildren(ctx, field, source, target, options, fields);
     }
 
-    // A complex field spans several runs: begin / instrText / separate / cached result / end.
-    // Fields we can evaluate are emitted live and their cached result suppressed.
+    // A field spans several runs (begin, instruction, separate, cached result, end); one that is evaluated here hides its cached result.
     sealed class FieldState
     {
         readonly Stack<bool> _suppressed = new();
@@ -226,7 +192,7 @@ internal static class WordContentRenderer
             if (_readingInstruction) _instruction += text;
         }
 
-        public bool OnFieldChar(W.FieldChar fieldChar, Paragraph target, RunFormat format)
+        public void OnFieldChar(W.FieldChar fieldChar, Paragraph target, RunFormat format)
         {
             var type = fieldChar.FieldCharType?.Value;
 
@@ -235,36 +201,23 @@ internal static class WordContentRenderer
                 _instruction = string.Empty;
                 _readingInstruction = true;
                 _suppressed.Push(false);
-                return false;
             }
-
-            if (type == W.FieldCharValues.Separate)
+            else if (type == W.FieldCharValues.Separate)
             {
                 _readingInstruction = false;
                 var emitted = TryEmit(_instruction, target, format);
-                if (_suppressed.Count > 0)
-                {
-                    _suppressed.Pop();
-                    _suppressed.Push(emitted);
-                }
-                return emitted;
+                if (_suppressed.TryPop(out _)) _suppressed.Push(emitted);
             }
-
-            if (type == W.FieldCharValues.End)
+            else if (type == W.FieldCharValues.End)
             {
                 _readingInstruction = false;
-                if (_suppressed.Count > 0) _suppressed.Pop();
+                _suppressed.TryPop(out _);
             }
-            return false;
         }
 
         public static bool TryEmit(string? instruction, Paragraph target, RunFormat? format)
         {
-            if (string.IsNullOrWhiteSpace(instruction)) return false;
-
-            var keyword = instruction.TrimStart()
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .FirstOrDefault()?.ToUpperInvariant();
+            var keyword = instruction?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToUpperInvariant();
             if (keyword is not ("PAGE" or "NUMPAGES")) return false;
 
             var style = format?.ToTextStyle(target.DefaultStyle) ?? target.DefaultStyle;

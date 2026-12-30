@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using DocumentFormat.OpenXml.Packaging;
 using W = DocumentFormat.OpenXml.Wordprocessing;
@@ -53,7 +54,7 @@ internal sealed class WordStyleCache
     {
         var style = GetStyle(styleId);
         var guard = 0;
-        while (style != null && guard++ < 32)
+        while (style != null && guard++ < MaxStyleDepth)
         {
             var value = select(style);
             if (value != null) return value;
@@ -73,15 +74,88 @@ internal sealed class WordStyleCache
     public W.RunProperties? GetStyleRunProperties(string styleId)
     {
         if (_runPropertiesByStyle.TryGetValue(styleId, out var cached)) return cached;
-        var resolved = WalkStyleChain(styleId, s => CopyProperties<W.RunProperties>(s.StyleRunProperties));
+        var resolved = MergeStyleChain<W.RunProperties>(styleId, s => s.StyleRunProperties);
         _runPropertiesByStyle[styleId] = resolved;
         return resolved;
+    }
+
+    /// <summary>The paragraph style a paragraph has when it names none.</summary>
+    public string DefaultParagraphStyleId => _defaultParagraphStyleId ??= _stylesById.Values
+        .FirstOrDefault(style => style.Type?.Value == W.StyleValues.Paragraph && style.Default?.Value == true)?.StyleId?.Value
+        ?? "Normal";
+
+    string? _defaultParagraphStyleId;
+
+    public string DefaultTableStyleId => _defaultTableStyleId ??= _stylesById.Values
+        .FirstOrDefault(style => style.Type?.Value == W.StyleValues.Table && style.Default?.Value == true)?.StyleId?.Value
+        ?? "TableNormal";
+
+    string? _defaultTableStyleId;
+
+    const int Word2013 = 15;
+    const int MaxStyleDepth = 32;
+
+    /// <summary>Word 2013 and later measure a table's indent to its edge and narrow the spaces of justified lines; a document made for an earlier version says so.</summary>
+    public bool LaysOutAsWord2013 => _laysOutAsWord2013 ??= Units.TryParseInt(
+        _mainPart.DocumentSettingsPart?.Settings?.Descendants<W.CompatibilitySetting>()
+            .FirstOrDefault(setting => setting.Name?.Value == W.CompatSettingNameValues.CompatibilityMode)?.Val?.Value,
+        out var mode) && mode >= Word2013;
+
+    bool? _laysOutAsWord2013;
+
+    public bool EvenAndOddHeaders => _evenAndOddHeaders ??=
+        WordHelpers.IsOn(_mainPart.DocumentSettingsPart?.Settings?.GetFirstChild<W.EvenAndOddHeaders>()) == true;
+
+    bool? _evenAndOddHeaders;
+
+    public bool ExpandsLineBreaks => _expandsLineBreaks ??=
+        _mainPart.DocumentSettingsPart?.Settings?.Descendants<W.DoNotExpandShiftReturn>().Any() != true;
+
+    bool? _expandsLineBreaks;
+
+    static readonly HashSet<string> MergedByAttribute = ["rFonts", "spacing", "ind"];
+
+    // A style keeps what the styles it is based on set, and overrides it one property at a time.
+    T? MergeStyleChain<T>(string styleId, Func<W.Style, DocumentFormat.OpenXml.OpenXmlElement?> select)
+        where T : DocumentFormat.OpenXml.OpenXmlCompositeElement, new()
+    {
+        T? merged = null;
+        var style = GetStyle(styleId);
+        for (var guard = 0; style != null && guard < MaxStyleDepth; guard++, style = GetStyle(style.BasedOn?.Val?.Value))
+        {
+            if (select(style) is not { } properties) continue;
+            if (merged == null)
+            {
+                merged = CopyProperties<T>(properties);
+                continue;
+            }
+
+            foreach (var inherited in properties.ChildElements)
+            {
+                var own = merged.ChildElements.FirstOrDefault(
+                    child => child.LocalName == inherited.LocalName && child.NamespaceUri == inherited.NamespaceUri);
+                if (own == null) merged.AddChild(inherited.CloneNode(true), false);
+                else if (MergedByAttribute.Contains(inherited.LocalName)) InheritAttributes(own, inherited);
+            }
+        }
+        return merged;
+    }
+
+    // A font set by name and one set through the theme are two spellings of the same setting.
+    static void InheritAttributes(DocumentFormat.OpenXml.OpenXmlElement own, DocumentFormat.OpenXml.OpenXmlElement inherited)
+    {
+        static string Setting(string name) =>
+            name.EndsWith("theme", StringComparison.OrdinalIgnoreCase) ? name[..^5].ToLowerInvariant() : name.ToLowerInvariant();
+
+        var set = own.GetAttributes().Select(attribute => Setting(attribute.LocalName)).ToHashSet();
+        foreach (var attribute in inherited.GetAttributes())
+            if (!set.Contains(Setting(attribute.LocalName))) own.SetAttribute(attribute);
     }
 
     public W.ParagraphProperties? GetStyleParagraphProperties(string styleId)
     {
         if (_paragraphPropertiesByStyle.TryGetValue(styleId, out var cached)) return cached;
-        var resolved = WalkStyleChain(styleId, s => CopyProperties<W.ParagraphProperties>(s.StyleParagraphProperties));
+        var resolved = MergeStyleChain<W.ParagraphProperties>(styleId, s => s.StyleParagraphProperties);
         _paragraphPropertiesByStyle[styleId] = resolved;
         return resolved;
     }
@@ -153,42 +227,54 @@ internal sealed class WordStyleCache
         return resolved;
     }
 
-    NumberingLevel ResolveNumberingLevel(string numId, int level)
+    /// <summary>The level of a list that a paragraph style is tied to, for a style that numbers its paragraphs.</summary>
+    public int? LevelLinkedTo(string numId, string styleId) =>
+        AbstractOf(Instance(numId))?.Elements<W.Level>()
+            .FirstOrDefault(level => level.ParagraphStyleIdInLevel?.Val?.Value == styleId)?.LevelIndex?.Value;
+
+    W.NumberingInstance? Instance(string numId)
     {
         if (!_numberingRead)
         {
             _numberingRead = true;
             _numbering = _mainPart.NumberingDefinitionsPart?.Numbering;
         }
-        if (_numbering == null) return NumberingLevel.Default;
+        return _numbering?.Elements<W.NumberingInstance>()
+            .FirstOrDefault(n => n.NumberID?.Value.ToString(CultureInfo.InvariantCulture) == numId);
+    }
 
-        var num = _numbering.Elements<W.NumberingInstance>()
-            .FirstOrDefault(n => n.NumberID?.Value.ToString() == numId);
+    W.AbstractNum? AbstractOf(W.NumberingInstance? instance) => instance?.AbstractNumId?.Val?.Value is { } id
+        ? _numbering!.Elements<W.AbstractNum>().FirstOrDefault(a => a.AbstractNumberId?.Value == id)
+        : null;
+
+    NumberingLevel ResolveNumberingLevel(string numId, int level)
+    {
+        var num = Instance(numId);
         if (num == null) return NumberingLevel.Default;
 
         // A w:lvlOverride on the instance replaces the abstract definition for that level.
         var over = num.Elements<W.LevelOverride>().FirstOrDefault(o => o.LevelIndex?.Value == level);
         var startOverride = over?.StartOverrideNumberingValue?.Val?.Value;
 
-        var lvl = over?.Level;
-        if (lvl == null)
-        {
-            var abstractId = num.AbstractNumId?.Val?.Value;
-            var abstractNum = abstractId == null
-                ? null
-                : _numbering.Elements<W.AbstractNum>().FirstOrDefault(a => a.AbstractNumberId?.Value == abstractId);
-            lvl = abstractNum?.Elements<W.Level>().FirstOrDefault(l => l.LevelIndex?.Value == level);
-        }
+        var lvl = over?.Level ?? AbstractOf(num)?.Elements<W.Level>().FirstOrDefault(l => l.LevelIndex?.Value == level);
         if (lvl == null) return NumberingLevel.Default with { StartAt = startOverride };
 
+        var indent = lvl.PreviousParagraphProperties?.Indentation;
+        var symbol = lvl.NumberingSymbolRunProperties;
         return new NumberingLevel(
             lvl.NumberingFormat?.Val?.InnerText ?? "decimal",
             lvl.LevelText?.Val?.Value ?? "%1.",
-            startOverride ?? lvl.StartNumberingValue?.Val?.Value);
+            startOverride ?? lvl.StartNumberingValue?.Val?.Value,
+            Units.TwipsToPoints(indent?.Left?.Value ?? indent?.Start?.Value),
+            Units.TwipsToPoints(indent?.Hanging?.Value) is { } hanging ? -hanging : Units.TwipsToPoints(indent?.FirstLine?.Value),
+            symbol?.RunFonts?.Ascii?.Value ?? symbol?.RunFonts?.HighAnsi?.Value,
+            Units.HalfPointsToPoints(symbol?.FontSize?.Val?.Value),
+            symbol?.Color?.Val?.Value);
     }
 }
 
-internal readonly record struct NumberingLevel(string Format, string LevelText, int? StartAt)
+internal readonly record struct NumberingLevel(string Format, string LevelText, int? StartAt,
+    double? LeftIndent = null, double? FirstLineIndent = null, string? FontFamily = null, double? FontSize = null, string? Color = null)
 {
     public static NumberingLevel Default { get; } = new("decimal", "%1.", null);
 }

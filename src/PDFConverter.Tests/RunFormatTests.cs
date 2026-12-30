@@ -17,7 +17,7 @@ public class RunFormatTests
         Assert.Equal("Arial", style.FontFamily);
         Assert.True(style.Bold);
         Assert.True(style.Italic);
-        Assert.Equal(UnderlineStyle.Single, style.Underline);
+        Assert.Equal(LinePattern.Solid, style.Underline);
         Assert.Equal(14.0, style.Size);
         Assert.Equal(SKColors.Red, style.Color);
     }
@@ -61,11 +61,11 @@ public class RunFormatTests
     }
 
     [Fact]
-    public void ToTextStyle_UnderlineStyle_IsCarriedOver()
+    public void ToTextStyle_LinePattern_IsCarriedOver()
     {
-        var fmt = new RunFormat(null, null, false, false, true, null, UnderlineStyle: UnderlineStyle.Dotted);
+        var fmt = new RunFormat(null, null, false, false, true, null, UnderlinePattern: LinePattern.Dotted);
 
-        Assert.Equal(UnderlineStyle.Dotted, fmt.ToTextStyle(Defaults).Underline);
+        Assert.Equal(LinePattern.Dotted, fmt.ToTextStyle(Defaults).Underline);
     }
 
     [Fact]

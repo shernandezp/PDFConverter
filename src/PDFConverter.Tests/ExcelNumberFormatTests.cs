@@ -19,6 +19,39 @@ public class ExcelNumberFormatTests
         }
     }
 
+    [Theory]
+    [InlineData("1.5", "[h]:mm:ss", "36:00:00")]
+    [InlineData("0.0007", "[mm]:ss", "01:00")]
+    [InlineData("5", "General\" kg\"", "5 kg")]
+    [InlineData("5", "@", "5")]
+    [InlineData("5", "[>=1000000]0,,\"M\";[>=1000]0,\"K\";0", "5")]
+    [InlineData("2500", "[>=1000000]0,,\"M\";[>=1000]0,\"K\";0", "3K")]
+    [InlineData("0.5", "# ?/?", "1/2")]
+    [InlineData("2.25", "# ?/?", "2 1/4")]
+    [InlineData("2.25", "# ?/? \"in\"", "2 1/4 in")]
+    [InlineData("0.5", "\"about \"?/?", "about 1/2")]
+    [InlineData("44190", "d", "25")]
+    public void Apply_HandlesElapsedTimeGeneralConditionsFractionsAndLoneLetters(string raw, string format, string shown)
+    {
+        Assert.Equal(shown, Apply(raw, format));
+    }
+
+    [Fact]
+    public void Apply_In1904Workbook_CountsDaysFromThatYear()
+    {
+        Assert.Equal("1904", ExcelNumberFormat.Apply("1", "yyyy", date1904: true));
+        Assert.Equal("1900", ExcelNumberFormat.Apply("1", "yyyy"));
+    }
+
+    [Theory]
+    [InlineData(";;;", "")]
+    [InlineData("0;0;0;\"ID \"@", "ID abc")]
+    [InlineData("0.00", "abc")]
+    public void ApplyText_UsesTheTextSectionOfTheFormat(string format, string shown)
+    {
+        Assert.Equal(shown, ExcelNumberFormat.ApplyText("abc", format));
+    }
+
     [Fact]
     public void Apply_TimeFormat_TreatsMAsMinutesNotMonths()
     {

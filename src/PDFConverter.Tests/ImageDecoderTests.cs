@@ -7,38 +7,94 @@ namespace PDFConverter.Tests;
 
 public class ImageDecoderTests
 {
-    static byte[] Tiff(int width, int height, byte[] rgb, ushort compression = 1)
+    static byte[] Tiff(int width, int height, byte[] data, ushort compression = 1, ushort bits = 8, ushort photometric = 2,
+        ushort samples = 3, ushort predictor = 1, bool little = true)
     {
-        var entries = new List<(ushort Tag, ushort Type, uint Count, uint Value)>
+        const int ifdOffset = 8;
+        const int entryCount = 10;
+        const int bitsOffset = ifdOffset + 2 + entryCount * 12 + 4;
+        var dataOffset = bitsOffset + samples * 2;
+        var file = new byte[dataOffset + data.Length];
+
+        void Put16(int at, int value)
         {
-            (256, 3, 1, (uint)width), (257, 3, 1, (uint)height), (258, 3, 3, 0), (259, 3, 1, compression),
-            (262, 3, 1, 2), (273, 4, 1, 0), (277, 3, 1, 3), (278, 3, 1, (uint)height), (279, 4, 1, (uint)rgb.Length),
+            if (little) BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(at), (ushort)value);
+            else BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(at), (ushort)value);
+        }
+        void Put32(int at, int value)
+        {
+            if (little) BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(at), value);
+            else BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(at), value);
+        }
+
+        file[0] = file[1] = (byte)(little ? 'I' : 'M');
+        Put16(2, 42);
+        Put32(4, ifdOffset);
+        Put16(ifdOffset, entryCount);
+        var entries = new (int Tag, int Type, int Count, int Value)[entryCount]
+        {
+            (256, 3, 1, width), (257, 3, 1, height), (258, 3, samples, samples == 1 ? bits : bitsOffset),
+            (259, 3, 1, compression), (262, 3, 1, photometric), (273, 4, 1, dataOffset), (277, 3, 1, samples),
+            (278, 3, 1, height), (279, 4, 1, data.Length), (317, 3, 1, predictor),
         };
-        var ifdOffset = 8;
-        var ifdSize = 2 + entries.Count * 12 + 4;
-        var bitsOffset = ifdOffset + ifdSize;
-        var dataOffset = bitsOffset + 6;
-        var file = new byte[dataOffset + rgb.Length];
-        file[0] = (byte)'I';
-        file[1] = (byte)'I';
-        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(2), 42);
-        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(4), (uint)ifdOffset);
-        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(ifdOffset), (ushort)entries.Count);
-        for (var i = 0; i < entries.Count; i++)
+        for (var i = 0; i < entryCount; i++)
         {
             var (tag, type, count, value) = entries[i];
-            if (tag == 258) value = (uint)bitsOffset;
-            if (tag == 273) value = (uint)dataOffset;
             var at = ifdOffset + 2 + i * 12;
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(at), tag);
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(at + 2), type);
-            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(at + 4), count);
-            if (type == 3 && count == 1) BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(at + 8), (ushort)value);
-            else BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(at + 8), value);
+            Put16(at, tag);
+            Put16(at + 2, type);
+            Put32(at + 4, count);
+            if (type == 3 && count == 1) Put16(at + 8, value);
+            else Put32(at + 8, value);
         }
-        for (var i = 0; i < 3; i++) BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(bitsOffset + i * 2), 8);
-        rgb.CopyTo(file, dataOffset);
+        for (var i = 0; i < samples; i++) Put16(bitsOffset + i * 2, bits);
+        data.CopyTo(file, dataOffset);
         return file;
+    }
+
+    static byte[] Words(bool little, params ushort[] values)
+    {
+        var bytes = new byte[values.Length * 2];
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (little) BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), values[i]);
+            else BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(i * 2), values[i]);
+        }
+        return bytes;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Tiff_16BitRgb_HonoursTheByteOrder(bool little)
+    {
+        var data = Words(little, 0xFF01, 0x8002, 0x00FE);
+
+        using var bitmap = TiffDecoder.Decode(Tiff(1, 1, data, bits: 16, little: little));
+
+        Assert.NotNull(bitmap);
+        Assert.Equal(new SKColor(0xFF, 0x80, 0x00), bitmap.GetPixel(0, 0));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Tiff_16BitPredictor_CarriesBetweenBytes(bool little)
+    {
+        var data = Words(little, 0x12F0, 0x0120);
+
+        using var bitmap = TiffDecoder.Decode(
+            Tiff(2, 1, data, bits: 16, photometric: 1, samples: 1, predictor: 2, little: little));
+
+        Assert.NotNull(bitmap);
+        Assert.Equal(new SKColor(0x12, 0x12, 0x12), bitmap.GetPixel(0, 0));
+        Assert.Equal(new SKColor(0x14, 0x14, 0x14), bitmap.GetPixel(1, 0));
+    }
+
+    [Fact]
+    public void Tiff_Cmyk_IsNotSupported()
+    {
+        Assert.Null(TiffDecoder.Decode(Tiff(1, 1, [10, 20, 30, 40], photometric: 5, samples: 4)));
     }
 
     [Fact]
@@ -141,6 +197,40 @@ public class ImageDecoderTests
         Assert.NotNull(raster);
         using var image = SKImage.FromEncodedData(raster);
         Assert.Equal(3, image!.Width);
+    }
+
+    [Fact]
+    public void Emf_MalformedRecordAfterAPicture_KeepsThePicture()
+    {
+        var malformed = new byte[80];
+        BinaryPrimitives.WriteUInt32LittleEndian(malformed, 81);
+        BinaryPrimitives.WriteUInt32LittleEndian(malformed.AsSpan(4), 80);
+        BinaryPrimitives.WriteUInt32LittleEndian(malformed.AsSpan(48), 0x80000000);
+        BinaryPrimitives.WriteUInt32LittleEndian(malformed.AsSpan(52), 40);
+        BinaryPrimitives.WriteUInt32LittleEndian(malformed.AsSpan(60), 4);
+
+        Assert.NotNull(MetafileImages.ExtractRaster([.. Emf(Dib(1, 1, [0, 0, 255, 0])), .. malformed]));
+    }
+
+    [Theory]
+    [InlineData(1, 0x0300)]
+    [InlineData(2, 0x0100)]
+    public void Wmf_WithoutPlaceableHeader_IsDetectedAndDecoded(ushort type, ushort version)
+    {
+        var dib = Dib(1, 1, [0, 0, 255, 0]);
+        var header = new byte[18];
+        BinaryPrimitives.WriteUInt16LittleEndian(header, type);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(2), 9);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(4), version);
+        var record = new byte[28 + dib.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(record, (uint)record.Length / 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(4), 0x0F43);
+        dib.CopyTo(record, 28);
+        byte[] wmf = [.. header, .. record];
+
+        Assert.Equal(".wmf", ConverterExtensions.DetectImageExtension(wmf));
+        using var source = ImageSource.Create(wmf);
+        Assert.Equal(1, source!.Image?.Width);
     }
 
     [Fact]
