@@ -59,12 +59,8 @@ internal sealed class FontRegistry
     {
         get
         {
-            if (s_current != null) return s_current;
-            lock (Gate)
-            {
-                if (s_current == null) OpenXmlHelpers.RegisterFontsFromDirectory(null);
-                return s_current ??= new FontRegistry([], null, null);
-            }
+            if (s_current == null) OpenXmlHelpers.EnsureFontResolverInitialized();
+            lock (Gate) return s_current ??= new FontRegistry([], null, null);
         }
     }
 
